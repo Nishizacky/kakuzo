@@ -70,6 +70,7 @@ var helpLines = []string{
 	"",
 	"  COMMANDS",
 	"    :w  :o  :q  :q!  :wq / :write-quit  :vs  :hs  :sh  :pipe  :help",
+	"    : shows matching commands; Up/Down select, Tab completes; Enter runs",
 	"    F1 / :help open help; Ctrl+q quits; Ctrl+c comments",
 	"",
 	"  CONFIG  ~/.config/kz/config.toml  (e.g. [keys.insert] jk = \"normal\")",

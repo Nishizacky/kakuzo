@@ -597,8 +597,35 @@ func (e *Editor) repeatLastEdit() {
 	e.lastEdit(e)
 }
 
+// commandNames lists every built-in :command. Keep it in sync with the switch
+// in executeCommand; the ':' prompt uses it for its candidate menu.
+var commandNames = []string{
+	"q", "quit", "w", "write", "wq", "x", "write-quit",
+	"format", "rename", "lsp", "o", "open", "vs", "vsplit",
+	"hs", "hsplit", "sh", "insert-output", "append-output",
+	"pipe", "pipe-to", "help", "h",
+}
+
+// commandCandidates returns command names matching the text typed so far.
+// Candidates are only shown while the command name itself is being typed,
+// i.e. before the first space introduces arguments.
+func commandCandidates(line string) []string {
+	if strings.ContainsAny(line, " \t") {
+		return nil
+	}
+	var out []string
+	for _, name := range commandNames {
+		if strings.HasPrefix(name, line) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func (e *Editor) executeCommand(line string) {
 	e.mode = ModeNormal
+	e.cmdCandidates = nil
+	e.cmdCandSel = 0
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return

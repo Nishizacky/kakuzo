@@ -354,4 +354,10 @@ func (e *Editor) startPrompt(kind byte) {
 	}
 	e.cmdline = ""
 	e.completions = nil
+	// The ':' prompt shows a menu of matching command names as you type.
+	e.cmdCandidates = nil
+	e.cmdCandSel = 0
+	if kind == ':' {
+		e.cmdCandidates = commandCandidates("")
+	}
 }

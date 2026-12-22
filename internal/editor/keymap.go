@@ -280,11 +280,15 @@ func (e *Editor) promptKeyRaw(k term.Key) {
 	case term.KeyEsc:
 		e.mode = ModeNormal
 		e.cmdline = ""
+		e.cmdCandidates = nil
+		e.cmdCandSel = 0
 		e.pending = ""
 		return
 	case term.KeyEnter:
 		line := e.cmdline
 		e.cmdline = ""
+		e.cmdCandidates = nil
+		e.cmdCandSel = 0
 		switch e.cmdKind {
 		case ':':
 			e.executeCommand(line)
@@ -305,11 +309,43 @@ func (e *Editor) promptKeyRaw(k term.Key) {
 			runes := []rune(e.cmdline)
 			e.cmdline = string(runes[:len(runes)-1])
 		}
+		e.updateCommandCandidates()
+		return
+	case term.KeyTab:
+		if e.cmdKind == ':' && len(e.cmdCandidates) > 0 {
+			sel := e.cmdCandSel
+			if sel < 0 || sel >= len(e.cmdCandidates) {
+				sel = 0
+			}
+			e.cmdline = e.cmdCandidates[sel] + " "
+			e.updateCommandCandidates()
+			return
+		}
+		return
+	case term.KeyUp:
+		if e.cmdKind == ':' && e.cmdCandSel > 0 {
+			e.cmdCandSel--
+		}
+		return
+	case term.KeyDown:
+		if e.cmdKind == ':' && e.cmdCandSel+1 < len(e.cmdCandidates) {
+			e.cmdCandSel++
+		}
 		return
 	case term.KeyRune:
 		if k.Mod == term.ModNone {
 			e.cmdline += string(k.Rune)
+			e.updateCommandCandidates()
 		}
+	}
+}
+
+// updateCommandCandidates refreshes the ':' prompt's candidate menu from the
+// current command line, resetting the highlighted entry.
+func (e *Editor) updateCommandCandidates() {
+	if e.cmdKind == ':' {
+		e.cmdCandidates = commandCandidates(e.cmdline)
+		e.cmdCandSel = 0
 	}
 }
 

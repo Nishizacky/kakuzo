@@ -46,6 +46,28 @@ func TestModeBadgeColorsRendered(t *testing.T) {
 	}
 }
 
+func TestCompletionMenuRendered(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	if err := r.Draw(View{
+		Lines: []string{"x"}, LineOffsets: []int{0}, TotalLines: 1,
+		Width: 40, Height: 10, Path: "test.txt", Mode: "COMMAND",
+		Prompt: ":w", Completion: []string{"w", "write", "wq", "write-quit"},
+		CompletionSel: 2, CurrentLine: 0, CurrentCol: 0, SelectionCount: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"w", "write", "wq", "write-quit"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("completion menu missing %q in %q", want, out)
+		}
+	}
+	if !strings.Contains(out, sgr(StylePopupSel)) {
+		t.Error("selected completion entry is not highlighted")
+	}
+}
+
 func TestRenderAndDiff(t *testing.T) {
 	var buf strings.Builder
 	r := NewRenderer(&buf)

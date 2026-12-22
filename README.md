@@ -115,6 +115,10 @@ for a backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
 `:insert-output <cmd>`, `:append-output <cmd>`, `:pipe <cmd>`,
 `:pipe-to <cmd>`, `:format`, `:rename <name>`, `:help`.
 
+Typing `:` opens a command prompt with a menu of matching commands. The list
+narrows as you type; use `Up`/`Down` to pick an entry and `Tab` to complete it
+(and add a space for arguments), then `Enter` to run it.
+
 ## Built-in LSP
 
 `kz` detects the file type and launches a matching language server if its

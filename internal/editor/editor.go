@@ -58,28 +58,30 @@ type undoMeta struct {
 
 // Editor owns the buffer, selections, mode state, and UI renderer.
 type Editor struct {
-	buf        *buffer.Buffer
-	sels       selection.SelectionSet
-	mode       Mode
-	pending    string // pending chord prefix: g, f, t, F, T, r, i, a
-	cmdline    string
-	cmdKind    byte   // ':' or '/'
-	countBuf   string // numeric motion prefix (e.g. "12" in "12j")
-	message    string
-	msgError   bool
-	desiredCol int
-	registers  map[rune][]string // named yank registers ('@' is the default)
-	register   rune              // pending register from a `"` prefix (0 = none)
-	scroll     int
-	size       term.Size
-	search     string
-	searchDir  int
-	quit       bool
-	mutated    bool             // set by applyEdits; used to leave visual mode after edits
-	lastEdit   func(*Editor)    // last insert-like edit, replayed by `.`
-	lastFind   selection.Motion // last f/t/F/T motion, replayed by `Alt-.`
-	typedBuf   string           // characters typed in the current insert, replayed by `.`
-	splitMode  bool             // true when the regex prompt came from `S` rather than `s`
+	buf           *buffer.Buffer
+	sels          selection.SelectionSet
+	mode          Mode
+	pending       string // pending chord prefix: g, f, t, F, T, r, i, a
+	cmdline       string
+	cmdKind       byte     // ':' or '/'
+	cmdCandidates []string // command-name candidates shown at the ':' prompt
+	cmdCandSel    int      // selected candidate index
+	countBuf      string   // numeric motion prefix (e.g. "12" in "12j")
+	message       string
+	msgError      bool
+	desiredCol    int
+	registers     map[rune][]string // named yank registers ('@' is the default)
+	register      rune              // pending register from a `"` prefix (0 = none)
+	scroll        int
+	size          term.Size
+	search        string
+	searchDir     int
+	quit          bool
+	mutated       bool             // set by applyEdits; used to leave visual mode after edits
+	lastEdit      func(*Editor)    // last insert-like edit, replayed by `.`
+	lastFind      selection.Motion // last f/t/F/T motion, replayed by `Alt-.`
+	typedBuf      string           // characters typed in the current insert, replayed by `.`
+	splitMode     bool             // true when the regex prompt came from `S` rather than `s`
 
 	// Macros (T23) and jumplist (T24).
 	macros       map[rune][]term.Key
@@ -319,6 +321,13 @@ func (e *Editor) View(size term.Size) ui.View {
 		ranges = append(ranges, ui.Range{Start: s.Start(), End: s.End(), Main: i == e.sels.MainIndex()})
 	}
 
+	completion := e.completionLabels()
+	completionSel := e.compSel
+	if e.mode == ModeCommand && e.cmdKind == ':' {
+		completion = e.cmdCandidates
+		completionSel = e.cmdCandSel
+	}
+
 	v := ui.View{
 		Lines:          lines,
 		LineOffsets:    offsets,
@@ -342,8 +351,8 @@ func (e *Editor) View(size term.Size) ui.View {
 		Recording:      e.recordingLabel(),
 		Diagnostics:    e.lspDiags,
 		LSPStatus:      e.lspStatus,
-		Completion:     e.completionLabels(),
-		CompletionSel:  e.compSel,
+		Completion:     completion,
+		CompletionSel:  completionSel,
 	}
 	if e.mode == ModeCommand {
 		prefix := ":"
