@@ -74,6 +74,7 @@ var helpLines = []string{
 	"    F1 / :help open help; Ctrl+q quits; Ctrl+c comments",
 	"",
 	"  CONFIG  ~/.config/kz/config.toml  (e.g. [keys.insert] jk = \"normal\")",
+	"    [whitespace] tab/space/eol glyphs, trailing = only trailing spaces",
 	"",
 	"  Press ?, q, Enter or Esc to close this help.",
 }

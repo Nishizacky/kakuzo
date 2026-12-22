@@ -33,6 +33,8 @@ const (
 	StylePopup
 	StylePopupSel
 	StyleDiagnostic
+	StyleWhitespace
+	styleLast // sentinel for iterating all styles in tests
 )
 
 // sgr maps a semantic style to standard ANSI SGR attributes and the eight
@@ -84,6 +86,8 @@ func sgr(s Style) string {
 		return "\x1b[1;7m" // bold reverse
 	case StyleDiagnostic:
 		return "\x1b[4;31m" // underlined red
+	case StyleWhitespace:
+		return "\x1b[2m" // faint, theme foreground
 	default:
 		return "\x1b[0m"
 	}

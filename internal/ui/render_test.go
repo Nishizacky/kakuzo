@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,45 @@ func TestModeBadgeColorsRendered(t *testing.T) {
 	}
 }
 
+func TestWhitespaceGlyphsRendered(t *testing.T) {
+	draw := func(ws Whitespace) string {
+		var buf strings.Builder
+		r := NewRenderer(&buf)
+		if err := r.Draw(View{
+			Lines: []string{"a\tb c ", "x"}, LineOffsets: []int{0, 6},
+			TotalLines: 2, Width: 40, Height: 6, Path: "test.txt", Mode: "NORMAL",
+			Whitespace: ws,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	shown := draw(Whitespace{Tab: "→", Space: "·", EOL: "↵"})
+	for _, glyph := range []string{"→", "·", "↵"} {
+		if !strings.Contains(shown, glyph) {
+			t.Errorf("whitespace glyph %q not rendered in %q", glyph, shown)
+		}
+	}
+	if got := strings.Count(shown, "↵"); got != 1 {
+		t.Errorf("EOL glyph count = %d, want 1 (last line has no newline): %q", got, shown)
+	}
+
+	// Zero value: nothing changes.
+	plain := draw(Whitespace{})
+	for _, glyph := range []string{"→", "·", "↵"} {
+		if strings.Contains(plain, glyph) {
+			t.Errorf("default rendering unexpectedly shows %q in %q", glyph, plain)
+		}
+	}
+
+	// Trailing: only the final space of "a\tb c " is marked.
+	trailing := draw(Whitespace{Space: "·", Trailing: true})
+	if got := strings.Count(trailing, "·"); got != 1 {
+		t.Errorf("trailing space markers = %d, want 1: %q", got, trailing)
+	}
+}
+
 func TestCompletionMenuRendered(t *testing.T) {
 	var buf strings.Builder
 	r := NewRenderer(&buf)
@@ -65,6 +105,54 @@ func TestCompletionMenuRendered(t *testing.T) {
 	}
 	if !strings.Contains(out, sgr(StylePopupSel)) {
 		t.Error("selected completion entry is not highlighted")
+	}
+}
+
+// rowOfText returns the 1-based terminal row on which text was emitted.
+func rowOfText(t *testing.T, out, text string) int {
+	t.Helper()
+	i := strings.Index(out, text)
+	if i < 0 {
+		t.Fatalf("text %q not found in %q", text, out)
+	}
+	prefix := out[:i]
+	k := strings.LastIndex(prefix, ";1H")
+	if k < 0 {
+		t.Fatalf("no row prefix before %q in %q", text, out)
+	}
+	j := strings.LastIndex(prefix[:k], "\x1b[")
+	if j < 0 {
+		t.Fatalf("bad row prefix before %q in %q", text, out)
+	}
+	row, err := strconv.Atoi(prefix[j+2 : k])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func TestCompletionMenuBottomAligned(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	items := []string{"w", "write", "wq", "write-quit"}
+	if err := r.Draw(View{
+		Lines: []string{"x"}, LineOffsets: []int{0}, TotalLines: 1,
+		Width: 40, Height: 10, Path: "test.txt", Mode: "COMMAND",
+		Prompt: ":w", Completion: items, CompletionSel: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	// Height 10 => contentH 8, status on row 9. Four candidates occupy rows
+	// 5..8, with the last one immediately above the status line.
+	if got := rowOfText(t, out, "write-quit"); got != 8 {
+		t.Errorf("last candidate row = %d, want 8", got)
+	}
+	if got := rowOfText(t, out, "write"); got != 6 {
+		t.Errorf("second candidate row = %d, want 6", got)
+	}
+	if got := rowOfText(t, out, "wq"); got != 7 {
+		t.Errorf("third candidate row = %d, want 7", got)
 	}
 }
 

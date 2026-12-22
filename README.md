@@ -41,6 +41,8 @@ not a heavyweight modal IDE.
   attributes and the eight base palette colors are used (no 256-color or
   truecolor overrides). The mode badge changes color by mode — normal is blue,
   insert is green, visual/select is magenta.
+- Optional whitespace visualisation (tabs, spaces, line breaks) via
+  `[whitespace]` config; disabled by default so rendering is unchanged.
 
 ## Build
 
@@ -151,6 +153,13 @@ conflict, and `XDG_CONFIG_HOME` is respected):
 tab_size = 4
 no_lsp = false
 alt_esc = false   # true: ESC + printable rune becomes Alt+rune (macOS Option)
+
+# Leave the glyphs empty (the default) to keep rendering untouched.
+[whitespace]
+tab = "→"         # glyph for a tab (empty = native expansion)
+space = "·"       # glyph for a space
+eol = "↵"        # glyph at the end of a line that has a newline
+trailing = false  # true: mark only trailing spaces
 
 [servers]
 ".go" = ["gopls"]

@@ -22,6 +22,9 @@ type Config struct {
 	// (opt-in, for terminals that send Option/Alt this way). Default false
 	// keeps ESC then rune, so fast Esc+key sequences are never swallowed.
 	AltEsc bool `json:"alt_esc"`
+	// Whitespace controls the visualisation of tabs, spaces and line breaks.
+	// Its zero value (the default) leaves rendering untouched.
+	Whitespace WhitespaceConfig `json:"whitespace"`
 	// Keys maps a mode ("normal", "insert", "command", "search", "help", or
 	// "*" for all modes) to key-sequence -> action-name bindings.
 	Keys map[string]map[string]string `json:"keys"`
@@ -67,6 +70,11 @@ func DefaultTOML() string {
 	fmt.Fprintf(&b, "tab_size = %d\n", c.TabSize)
 	fmt.Fprintf(&b, "no_lsp = %t\n", c.NoLSP)
 	fmt.Fprintf(&b, "alt_esc = %t\n", c.AltEsc)
+	b.WriteString("\n# Whitespace display. Empty glyphs leave rendering untouched (the default).\n")
+	b.WriteString("# Example: tab = \"→\", space = \"·\", eol = \"↵\"\n")
+	b.WriteString("[whitespace]\n")
+	fmt.Fprintf(&b, "tab = %q\nspace = %q\neol = %q\ntrailing = %t\n",
+		c.Whitespace.Tab, c.Whitespace.Space, c.Whitespace.EOL, c.Whitespace.Trailing)
 	b.WriteString("\n# Language server commands by file extension (none by default).\n[servers]\n# \".go\" = [\"gopls\"]\n")
 	b.WriteString("\n# Key bindings by mode (none by default).\n")
 	b.WriteString("# Other modes: visual, command, search, help, match, *\n")
@@ -84,6 +92,19 @@ func DefaultTOML() string {
 		}
 	}
 	return b.String()
+}
+
+// WhitespaceConfig controls how whitespace is drawn. Every field's zero value
+// (the default) means "no visualisation" — rendering is left untouched.
+type WhitespaceConfig struct {
+	// Tab is the glyph drawn for a tab, e.g. "→". Empty keeps native expansion.
+	Tab string `json:"tab"`
+	// Space is the glyph drawn for a space, e.g. "·". Empty leaves spaces alone.
+	Space string `json:"space"`
+	// EOL is the glyph drawn at the end of a line that has a newline, e.g. "↵".
+	EOL string `json:"eol"`
+	// Trailing restricts Space to trailing spaces only.
+	Trailing bool `json:"trailing"`
 }
 
 // Load reads config.json if present, then config.toml (TOML wins on conflict).
@@ -141,6 +162,20 @@ func applyTOML(cfg *Config, doc map[string]any) {
 	}
 	if v, ok := doc["alt_esc"].(bool); ok {
 		cfg.AltEsc = v
+	}
+	if ws, ok := doc["whitespace"].(map[string]any); ok {
+		if v, ok := ws["tab"].(string); ok {
+			cfg.Whitespace.Tab = v
+		}
+		if v, ok := ws["space"].(string); ok {
+			cfg.Whitespace.Space = v
+		}
+		if v, ok := ws["eol"].(string); ok {
+			cfg.Whitespace.EOL = v
+		}
+		if v, ok := ws["trailing"].(bool); ok {
+			cfg.Whitespace.Trailing = v
+		}
 	}
 	if servers, ok := doc["servers"].(map[string]any); ok {
 		if cfg.Servers == nil {

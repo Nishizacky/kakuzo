@@ -18,7 +18,7 @@ func TestModeBadgeStylesDiffer(t *testing.T) {
 }
 
 func TestStylesUseTerminalPalette(t *testing.T) {
-	for s := StyleNormal; s <= StyleDiagnostic; s++ {
+	for s := StyleNormal; s < styleLast; s++ {
 		code := sgr(s)
 		if strings.Contains(code, "38;5;") || strings.Contains(code, "48;5;") ||
 			strings.Contains(code, "38;2;") || strings.Contains(code, "48;2;") {

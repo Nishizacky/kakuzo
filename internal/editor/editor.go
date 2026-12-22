@@ -353,6 +353,12 @@ func (e *Editor) View(size term.Size) ui.View {
 		LSPStatus:      e.lspStatus,
 		Completion:     completion,
 		CompletionSel:  completionSel,
+		Whitespace: ui.Whitespace{
+			Tab:      e.cfg.Whitespace.Tab,
+			Space:    e.cfg.Whitespace.Space,
+			EOL:      e.cfg.Whitespace.EOL,
+			Trailing: e.cfg.Whitespace.Trailing,
+		},
 	}
 	if e.mode == ModeCommand {
 		prefix := ":"

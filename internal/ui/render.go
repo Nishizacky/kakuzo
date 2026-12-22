@@ -9,6 +9,20 @@ import (
 	"unicode/utf8"
 )
 
+// Whitespace controls how whitespace characters are drawn. The zero value
+// leaves rendering untouched: tabs expand to spaces, spaces stay blank and no
+// end-of-line marker is shown.
+type Whitespace struct {
+	Tab      string // glyph for a tab, e.g. "→"
+	Space    string // glyph for a space, e.g. "·"
+	EOL      string // glyph for a line break, e.g. "↵"
+	Trailing bool   // only mark trailing spaces when true
+}
+
+func (w Whitespace) active() bool {
+	return w.Tab != "" || w.Space != "" || w.EOL != ""
+}
+
 // Range is a selection (or collapsed cursor) expressed in buffer byte offsets.
 type Range struct {
 	Start int
@@ -44,6 +58,7 @@ type View struct {
 	PopupLines     []string
 	Recording      string // e.g. "RECORDING @"
 	LSPStatus      string
+	Whitespace     Whitespace // optional whitespace glyphs; zero value = no change
 }
 
 // Rect is a pane's position and size in terminal cells.
@@ -124,7 +139,7 @@ func (r *Renderer) Draw(v View) error {
 
 	// Content rows (single window, or per-pane in a split layout).
 	if len(v.Panes) > 0 {
-		drawPanes(rows, v.Panes, w, contentH)
+		drawPanes(rows, v.Panes, w, contentH, v.Whitespace)
 	} else {
 		for y := 0; y < contentH; y++ {
 			absLine := v.TopLine + y
@@ -165,7 +180,16 @@ func (r *Renderer) Draw(v View) error {
 				st := styleAt(spans, bytePos)
 				st = selectionStyle(v.Selections, base+bytePos, base+len(line), absLine, v.TotalLines, st)
 				if ch == '\t' {
-					space := 8 - (col % 8)
+					stop := col + (8 - col%8)
+					if v.Whitespace.Tab != "" {
+						col = putGlyph(row, col, v.Whitespace.Tab, StyleWhitespace, w)
+						for ; col < stop && col < w; col++ {
+							row[col] = Cell{Rune: ' ', Width: 1, Style: st}
+						}
+						bytePos += utf8.RuneLen(ch)
+						continue
+					}
+					space := stop - col
 					if col+space > w {
 						space = w - col
 					}
@@ -174,6 +198,12 @@ func (r *Renderer) Draw(v View) error {
 					}
 					col += space
 					bytePos += utf8.RuneLen(ch)
+					continue
+				}
+				if ch == ' ' && v.Whitespace.Space != "" &&
+					(!v.Whitespace.Trailing || trailingSpaces(line, bytePos+1)) {
+					col = putGlyph(row, col, v.Whitespace.Space, StyleWhitespace, w)
+					bytePos++
 					continue
 				}
 				rw := RuneWidth(ch)
@@ -190,6 +220,10 @@ func (r *Renderer) Draw(v View) error {
 				}
 				col += rw
 				bytePos += utf8.RuneLen(ch)
+			}
+			// Draw an end-of-line marker only where a newline actually exists.
+			if v.Whitespace.EOL != "" && absLine+1 < v.TotalLines && col < w {
+				col = putGlyph(row, col, v.Whitespace.EOL, StyleWhitespace, w)
 			}
 			// Mark selections spanning the newline at the end of this line.
 			nlStyle := selectionStyle(v.Selections, base+len(line), base+len(line), absLine, v.TotalLines, StyleNormal)
@@ -346,6 +380,43 @@ func putString(row []Cell, col int, s string, st Style, w int) {
 	}
 }
 
+// putGlyph writes a (possibly multi-rune) whitespace marker and returns the
+// next free column.
+func putGlyph(row []Cell, col int, glyph string, st Style, limit int) int {
+	for _, r := range glyph {
+		if col >= limit {
+			break
+		}
+		rw := RuneWidth(r)
+		if rw == 0 {
+			continue
+		}
+		if rw > 2 {
+			rw = 1
+		}
+		row[col] = Cell{Rune: r, Width: uint8(rw), Style: st}
+		for k := 1; k < rw && col+k < limit; k++ {
+			row[col+k] = Cell{Width: 0, Style: st}
+		}
+		col += rw
+	}
+	return col
+}
+
+// trailingSpaces reports whether the rest of the line from bytePos onward is
+// only spaces, so a space at bytePos is trailing whitespace.
+func trailingSpaces(line string, bytePos int) bool {
+	if bytePos > len(line) {
+		return false
+	}
+	for i := bytePos; i < len(line); i++ {
+		if line[i] != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
 func styleAt(spans []Span, pos int) Style {
 	st := StyleNormal
 	for _, sp := range spans {
@@ -387,7 +458,7 @@ func selectionStyle(selections []Range, pos, lineEnd, absLine, totalLines int, b
 	return res
 }
 
-func drawPanes(rows [][]Cell, panes []Pane, w, contentH int) {
+func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespace) {
 	for _, p := range panes {
 		r := p.Rect
 		if r.W < 8 || r.H < 1 {
@@ -429,7 +500,16 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int) {
 				}
 				style := selectionStyle(p.Selections, base+bytePos, base+len(line), abs, p.TotalLines, StyleNormal)
 				if ch == '\t' {
-					space := 8 - ((col - r.X) % 8)
+					stop := col + (8 - (col-r.X)%8)
+					if whitespace.Tab != "" {
+						col = putGlyph(row, col, whitespace.Tab, StyleWhitespace, right)
+						for ; col < stop && col < right; col++ {
+							row[col] = Cell{Rune: ' ', Width: 1, Style: style}
+						}
+						bytePos += utf8.RuneLen(ch)
+						continue
+					}
+					space := stop - col
 					if col+space > right {
 						space = right - col
 					}
@@ -438,6 +518,12 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int) {
 					}
 					col += space
 					bytePos += utf8.RuneLen(ch)
+					continue
+				}
+				if ch == ' ' && whitespace.Space != "" &&
+					(!whitespace.Trailing || trailingSpaces(line, bytePos+1)) {
+					col = putGlyph(row, col, whitespace.Space, StyleWhitespace, right)
+					bytePos++
 					continue
 				}
 				rw := RuneWidth(ch)
@@ -454,6 +540,9 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int) {
 				}
 				col += rw
 				bytePos += utf8.RuneLen(ch)
+			}
+			if whitespace.EOL != "" && abs+1 < p.TotalLines && col < right {
+				putGlyph(row, col, whitespace.EOL, StyleWhitespace, right)
 			}
 		}
 	}
@@ -474,7 +563,13 @@ func drawCompletion(rows [][]Cell, contentH, gw, w int, items []string, sel int)
 	if maxRows <= 0 {
 		return
 	}
-	start := contentH - maxRows
+	n := len(items)
+	if n > maxRows {
+		n = maxRows
+	}
+	// Anchor the list to the bottom: the last candidate sits directly above
+	// the status line, regardless of how many entries there are.
+	start := contentH - n
 	boxW := w - gw - 2
 	if boxW > 60 {
 		boxW = 60
@@ -483,7 +578,7 @@ func drawCompletion(rows [][]Cell, contentH, gw, w int, items []string, sel int)
 		return
 	}
 	col := gw + 1
-	for i := 0; i < maxRows && i < len(items); i++ {
+	for i := 0; i < n; i++ {
 		st := StylePopup
 		if i == sel {
 			st = StylePopupSel

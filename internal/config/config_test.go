@@ -82,7 +82,9 @@ func TestDefaultTOMLMatchesDefaults(t *testing.T) {
 	src := DefaultTOML()
 	for _, want := range []string{
 		"tab_size = " + strconv.Itoa(defaultTabSize),
-		"no_lsp = false", "alt_esc = false", "[servers]", "[keys.normal]", "[keys.insert]",
+		"no_lsp = false", "alt_esc = false", "[whitespace]",
+		"tab = \"\"", "space = \"\"", "eol = \"\"", "trailing = false",
+		"[servers]", "[keys.normal]", "[keys.insert]",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated config missing %q:\n%s", want, src)
@@ -96,6 +98,25 @@ func TestDefaultTOMLMatchesDefaults(t *testing.T) {
 	applyTOML(&cfg, doc)
 	if !reflect.DeepEqual(cfg, Default()) {
 		t.Fatalf("generated config changes defaults: got %#v, want %#v", cfg, Default())
+	}
+}
+
+func TestParseTOMLWhitespace(t *testing.T) {
+	src := `[whitespace]
+tab = "→"
+space = "·"
+eol = "↵"
+trailing = true
+`
+	doc, err := parseTOML([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	applyTOML(&cfg, doc)
+	want := WhitespaceConfig{Tab: "→", Space: "·", EOL: "↵", Trailing: true}
+	if cfg.Whitespace != want {
+		t.Fatalf("whitespace = %#v, want %#v", cfg.Whitespace, want)
 	}
 }
 
