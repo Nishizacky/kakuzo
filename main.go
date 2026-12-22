@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"kakuzo/internal/config"
 	"kakuzo/internal/editor"
 	"kakuzo/internal/term"
 )
@@ -15,6 +16,9 @@ const version = "0.1.0"
 
 func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
+	var printDefaults bool
+	flag.BoolVar(&printDefaults, "config-defaults", false, "print a config.toml filled with built-in defaults and exit")
+	flag.BoolVar(&printDefaults, "print-config", false, "alias for -config-defaults")
 	noLSP := flag.Bool("no-lsp", false, "disable built-in LSP client")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: kz [options] [file]\n\n")
@@ -24,6 +28,10 @@ func main() {
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("kz", version)
+		return
+	}
+	if printDefaults {
+		fmt.Print(config.DefaultTOML())
 		return
 	}
 	if *noLSP {

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -73,6 +75,35 @@ func TestParseTOMLStringEscapes(t *testing.T) {
 	}
 	if doc["a"] != "line\n\"q\"\u2603" || doc["b"] != `raw\n` {
 		t.Fatalf("strings = %#v", doc)
+	}
+}
+
+func TestDefaultTOMLMatchesDefaults(t *testing.T) {
+	src := DefaultTOML()
+	for _, want := range []string{
+		"tab_size = " + strconv.Itoa(defaultTabSize),
+		"no_lsp = false", "alt_esc = false", "[servers]", "[keys.normal]", "[keys.insert]",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("generated config missing %q:\n%s", want, src)
+		}
+	}
+	doc, err := parseTOML([]byte(src))
+	if err != nil {
+		t.Fatalf("generated config is not valid TOML: %v\n%s", err, src)
+	}
+	cfg := Default()
+	applyTOML(&cfg, doc)
+	if !reflect.DeepEqual(cfg, Default()) {
+		t.Fatalf("generated config changes defaults: got %#v, want %#v", cfg, Default())
+	}
+}
+
+func TestLoadWithoutFilesUsesDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if got := Load(); !reflect.DeepEqual(got, Default()) {
+		t.Fatalf("Load() = %#v, want %#v", got, Default())
 	}
 }
 

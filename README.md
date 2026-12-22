@@ -61,8 +61,13 @@ go build -o kz .          # native binary
 kz                 # empty buffer
 kz file.go         # open a file
 kz --no-lsp file   # disable language servers for this session
+kz --config-defaults  # print a config.toml filled with all built-in defaults
 kz --version
 ```
+
+`--config-defaults` (also `--print-config`) writes a ready-to-use config file
+to stdout, generated directly from the built-in defaults. Redirect it to get
+started: `kz --config-defaults > ~/.config/kz/config.toml`.
 
 Press `F1` or type `:help` at any time to see the in-editor keymap. Type `?`
 for a backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
