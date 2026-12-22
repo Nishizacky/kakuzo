@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestModeBadgeStylesDiffer(t *testing.T) {
+	normal, insert, selectStyle := sgr(StyleModeNormal), sgr(StyleModeInsert), sgr(StyleModeSelect)
+	if normal == insert || insert == selectStyle || normal == selectStyle {
+		t.Fatalf("mode badge colors are not distinct: %q %q %q", normal, insert, selectStyle)
+	}
+	if modeStyle("NORMAL") != StyleModeNormal ||
+		modeStyle("INSERT") != StyleModeInsert ||
+		modeStyle("VISUAL") != StyleModeSelect {
+		t.Fatal("modeStyle did not select the expected badge style")
+	}
+}
+
 func TestStylesUseTerminalPalette(t *testing.T) {
 	for s := StyleNormal; s <= StyleDiagnostic; s++ {
 		code := sgr(s)

@@ -24,6 +24,11 @@ const (
 	StyleCursorMain
 	StyleStatus
 	StyleMode
+	StyleModeNormal
+	StyleModeInsert
+	StyleModeSelect
+	StyleModeMatch
+	StyleModePrompt
 	StyleError
 	StylePopup
 	StylePopupSel
@@ -60,7 +65,17 @@ func sgr(s Style) string {
 	case StyleStatus:
 		return "\x1b[7m" // reverse theme colors
 	case StyleMode:
-		return "\x1b[1;7m" // bold reverse
+		return "\x1b[1;7m" // bold reverse (fallback)
+	case StyleModeNormal:
+		return "\x1b[7;34m" // blue badge
+	case StyleModeInsert:
+		return "\x1b[7;32m" // green badge
+	case StyleModeSelect:
+		return "\x1b[7;35m" // magenta badge
+	case StyleModeMatch:
+		return "\x1b[7;36m" // cyan badge
+	case StyleModePrompt:
+		return "\x1b[7;33m" // yellow badge
 	case StyleError:
 		return "\x1b[1;31m" // bold red
 	case StylePopup:

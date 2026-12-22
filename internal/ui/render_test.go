@@ -22,6 +22,30 @@ func TestRuneWidth(t *testing.T) {
 	}
 }
 
+func TestModeBadgeColorsRendered(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		code string
+	}{
+		{"NORMAL", "\x1b[7;34m"},
+		{"INSERT", "\x1b[7;32m"},
+		{"VISUAL", "\x1b[7;35m"},
+	} {
+		var buf strings.Builder
+		r := NewRenderer(&buf)
+		if err := r.Draw(View{
+			Lines: []string{"x"}, LineOffsets: []int{0}, TopLine: 0,
+			TotalLines: 1, Width: 40, Height: 6, Path: "test.txt", Mode: tc.mode,
+			CurrentLine: 0, CurrentCol: 0, SelectionCount: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), tc.code) {
+			t.Errorf("mode %s: missing badge color %q in %q", tc.mode, tc.code, buf.String())
+		}
+	}
+}
+
 func TestRenderAndDiff(t *testing.T) {
 	var buf strings.Builder
 	r := NewRenderer(&buf)

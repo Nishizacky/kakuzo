@@ -211,7 +211,7 @@ func (r *Renderer) Draw(v View) error {
 	// Status line.
 	status := make([]Cell, w)
 	badge := " " + strings.ToUpper(v.Mode) + " "
-	putString(status, 0, badge, StyleMode, w)
+	putString(status, 0, badge, modeStyle(v.Mode), w)
 	pos := fmt.Sprintf("  %d:%d", v.CurrentLine+1, v.CurrentCol+1)
 	if v.SelectionCount > 1 {
 		pos += fmt.Sprintf("  (%d/%d sel)", v.MainIndex+1, v.SelectionCount)
@@ -510,6 +510,25 @@ func drawPopup(rows [][]Cell, contentH, gw, w int, title string, lines []string)
 	}
 	for i := 0; i < maxRows && i < len(lines); i++ {
 		putString(rows[start+i], col, " "+truncate(lines[i], w-col-2), StylePopup, w)
+	}
+}
+
+// modeStyle gives each editor mode a distinct badge color from the terminal's
+// base palette.
+func modeStyle(mode string) Style {
+	switch strings.ToUpper(mode) {
+	case "NORMAL":
+		return StyleModeNormal
+	case "INSERT":
+		return StyleModeInsert
+	case "VISUAL", "SELECT":
+		return StyleModeSelect
+	case "MATCH":
+		return StyleModeMatch
+	case "COMMAND", "SEARCH":
+		return StyleModePrompt
+	default:
+		return StyleMode
 	}
 }
 
