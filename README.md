@@ -37,6 +37,9 @@ not a heavyweight modal IDE.
   rename, formatting) with no external dependencies.
 - UTF-8, ANSI output, and raw terminal handling implemented with the standard
   library on every platform.
+- Colors follow the terminal emulator's theme: only standard ANSI SGR
+  attributes and the eight base palette colors are used (no 256-color or
+  truecolor overrides).
 
 ## Build
 

@@ -30,42 +30,45 @@ const (
 	StyleDiagnostic
 )
 
+// sgr maps a semantic style to standard ANSI SGR attributes and the eight
+// base terminal colors (30-37 / 40-47). No 256-color or truecolor sequences are
+// used, so every color comes from the user's terminal emulator/theme.
 func sgr(s Style) string {
 	switch s {
 	case StyleKeyword:
-		return "\x1b[1;34m"
+		return "\x1b[1;34m" // bold blue
 	case StyleString:
-		return "\x1b[32m"
+		return "\x1b[32m" // green
 	case StyleNumber:
-		return "\x1b[35m"
+		return "\x1b[35m" // magenta
 	case StyleComment:
-		return "\x1b[90m"
+		return "\x1b[2m" // faint, theme foreground
 	case StyleType:
-		return "\x1b[1;36m"
+		return "\x1b[1;36m" // bold cyan
 	case StyleGutter:
-		return "\x1b[90m"
+		return "\x1b[2m" // faint, theme foreground
 	case StyleGutterCurrent:
-		return "\x1b[1;97m"
+		return "\x1b[1m" // bold, theme foreground
 	case StyleSel:
-		return "\x1b[100m\x1b[97m"
+		return "\x1b[4m" // underline
 	case StyleSelMain:
-		return "\x1b[44m\x1b[97m"
+		return "\x1b[1;4m" // bold underline
 	case StyleCursor:
-		return "\x1b[7;90m"
+		return "\x1b[7m" // reverse theme colors
 	case StyleCursorMain:
-		return "\x1b[7;97m"
+		return "\x1b[1;7m" // bold reverse
 	case StyleStatus:
-		return "\x1b[48;5;238m\x1b[97m"
+		return "\x1b[7m" // reverse theme colors
 	case StyleMode:
-		return "\x1b[1;36;48;5;238m"
+		return "\x1b[1;7m" // bold reverse
 	case StyleError:
-		return "\x1b[1;31m"
+		return "\x1b[1;31m" // bold red
 	case StylePopup:
-		return "\x1b[48;5;236m\x1b[97m"
+		return "\x1b[7m" // reverse theme colors
 	case StylePopupSel:
-		return "\x1b[44m\x1b[97m"
+		return "\x1b[1;7m" // bold reverse
 	case StyleDiagnostic:
-		return "\x1b[4;31m"
+		return "\x1b[4;31m" // underlined red
 	default:
 		return "\x1b[0m"
 	}
