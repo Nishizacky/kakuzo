@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -27,8 +28,21 @@ func (w Whitespace) active() bool {
 type Range struct {
 	Start int
 	End   int
+	Head  int // byte offset of the cursor (anchor->head direction), 0 when unset
 	Main  bool
 }
+
+// CursorStyle controls how the cursor cell is drawn. The editor picks one per
+// mode: a reverse-video block in normal/command modes, a bar in insert mode,
+// and a bar over the selection in visual (select) mode. The bar styles use the
+// terminal's real caret, so no character glyph is ever covered by the cursor.
+type CursorStyle uint8
+
+const (
+	CursorBlock CursorStyle = iota
+	CursorBar
+	CursorSelect
+)
 
 // View is a snapshot of everything the renderer needs.
 type View struct {
@@ -42,6 +56,7 @@ type View struct {
 	Path           string
 	Modified       bool
 	Mode           string
+	Cursor         CursorStyle // cursor shape for the active window
 	Message        string
 	MsgError       bool
 	Prompt         string
@@ -59,6 +74,9 @@ type View struct {
 	Recording      string // e.g. "RECORDING @"
 	LSPStatus      string
 	Whitespace     Whitespace // optional whitespace glyphs; zero value = no change
+	NoHighlight    bool       // true: disable syntax highlighting entirely (plain text)
+	RelativeLines  bool       // true: gutter shows distance from the cursor line
+	SyntaxLines    []string   // complete buffer lines, needed for correct tokenizer state
 }
 
 // Rect is a pane's position and size in terminal cells.
@@ -77,7 +95,9 @@ type Pane struct {
 	Path        string
 	CurrentLine int
 	CurrentCol  int
+	Cursor      CursorStyle
 	Active      bool
+	SyntaxLines []string // complete buffer lines for this pane
 }
 
 // Label is a two-character jump tag drawn over a word (Helix `gw`).
@@ -97,15 +117,23 @@ type Cell struct {
 
 // Renderer diffs consecutive frames and only emits changed rows.
 type Renderer struct {
-	out      io.Writer
-	prev     [][]Cell
-	w, h     int
-	hl       *Highlighter
-	lastPath string
+	out       io.Writer
+	prev      [][]Cell
+	w, h      int
+	hl        *Highlighter
+	cursorSeq string // last real-caret sequence emitted (empty when hidden)
 }
 
 func NewRenderer(out io.Writer) *Renderer {
-	return &Renderer{out: out}
+	return &Renderer{out: out, hl: newHighlighter()}
+}
+
+// Close releases the grammar registry. Call it when the renderer is done.
+func (r *Renderer) Close() {
+	if r.hl != nil {
+		r.hl.close()
+		r.hl = nil
+	}
 }
 
 func (r *Renderer) Draw(v View) error {
@@ -120,26 +148,31 @@ func (r *Renderer) Draw(v View) error {
 	if w != r.w || h != r.h {
 		buf.WriteString("\x1b[2J\x1b[H")
 		r.prev = nil
+		r.cursorSeq = "" // clear screen homes the caret; re-place it below
 		r.w, r.h = w, h
 	}
-	if v.Path != r.lastPath {
-		r.hl = NewHighlighter(v.Path)
-		r.lastPath = v.Path
+	var lineSpans [][]Span
+	if !v.NoHighlight {
+		lineSpans = r.hl.spans(v.Path, v.SyntaxLines, v.TopLine, len(v.Lines))
 	}
+
+	// The bar/select cursors are drawn by the terminal's own caret so they sit
+	// in the gap between two characters without covering either one. Locate the
+	// main selection while laying out the cells below; the caret is positioned
+	// at that cell after all rows have been emitted.
+	mainPos, mainCursor := mainCursorInfo(v)
+	cp := cursorPos{}
 
 	rows := make([][]Cell, h)
 	for y := range rows {
 		rows[y] = make([]Cell, w)
 	}
 	contentH := h - 2
-	gw := len(strconv.Itoa(v.TotalLines+1)) + 2
-	if gw < 4 {
-		gw = 4
-	}
+	gw := gutterWidth(v.TotalLines)
 
 	// Content rows (single window, or per-pane in a split layout).
 	if len(v.Panes) > 0 {
-		drawPanes(rows, v.Panes, w, contentH, v.Whitespace)
+		drawPanes(rows, v.Panes, w, contentH, v.Whitespace, r.hl, v.NoHighlight, v.RelativeLines, mainPos, &cp)
 	} else {
 		for y := 0; y < contentH; y++ {
 			absLine := v.TopLine + y
@@ -156,20 +189,20 @@ func (r *Renderer) Draw(v View) error {
 			if absLine == v.CurrentLine {
 				gutterStyle = StyleGutterCurrent
 			}
-			num := ""
+			num := "~"
 			if absLine < v.TotalLines {
-				num = strconv.Itoa(absLine + 1)
-			} else {
-				num = "~"
+				num = gutterNumber(absLine, v.CurrentLine, v.RelativeLines)
 			}
-			putString(row, 0, strings.Repeat(" ", gw-2)+num+" ", gutterStyle, w)
+			// Right-align within gw-2 so even three-digit line numbers fit
+			// before the separator; the trailing cell is replaced by the bar.
+			putString(row, 0, alignRight(num, gw-2)+" ", gutterStyle, w)
 			if absLine < v.TotalLines {
 				putString(row, gw-2, "│", StyleGutter, w)
 			}
 
 			var spans []Span
-			if r.hl != nil && absLine < v.TotalLines {
-				spans = r.hl.Tokenize(line)
+			if y < len(lineSpans) {
+				spans = lineSpans[y]
 			}
 			col := gw
 			bytePos := 0
@@ -177,8 +210,11 @@ func (r *Renderer) Draw(v View) error {
 				if col >= w {
 					break
 				}
-				st := styleAt(spans, bytePos)
-				st = selectionStyle(v.Selections, base+bytePos, base+len(line), absLine, v.TotalLines, st)
+				if base+bytePos == mainPos {
+					cp.set(y, col)
+				}
+				baseStyle := styleAt(spans, bytePos)
+				st := selectionStyle(v.Selections, base+bytePos, base+len(line), absLine, v.TotalLines, baseStyle, v.Cursor)
 				if ch == '\t' {
 					stop := col + (8 - col%8)
 					if v.Whitespace.Tab != "" {
@@ -211,22 +247,20 @@ func (r *Renderer) Draw(v View) error {
 					bytePos += utf8.RuneLen(ch)
 					continue
 				}
-				if rw > 2 {
-					rw = 1
-				}
-				row[col] = Cell{Rune: ch, Width: uint8(rw), Style: st}
-				for k := 1; k < rw && col+k < w; k++ {
-					row[col+k] = Cell{Width: 0, Style: st}
-				}
-				col += rw
+				col = putCursorCell(row, col, ch, rw, st, w)
 				bytePos += utf8.RuneLen(ch)
+			}
+			// A collapsed caret at the end of a line has no glyph of its own;
+			// the real caret goes in the free cell right after the last one.
+			if col < w && base+len(line) == mainPos {
+				cp.set(y, col)
 			}
 			// Draw an end-of-line marker only where a newline actually exists.
 			if v.Whitespace.EOL != "" && absLine+1 < v.TotalLines && col < w {
 				col = putGlyph(row, col, v.Whitespace.EOL, StyleWhitespace, w)
 			}
 			// Mark selections spanning the newline at the end of this line.
-			nlStyle := selectionStyle(v.Selections, base+len(line), base+len(line), absLine, v.TotalLines, StyleNormal)
+			nlStyle := selectionStyle(v.Selections, base+len(line), base+len(line), absLine, v.TotalLines, StyleNormal, v.Cursor)
 			if nlStyle != StyleNormal && col < w {
 				row[col] = Cell{Rune: ' ', Width: 1, Style: nlStyle}
 			}
@@ -244,7 +278,7 @@ func (r *Renderer) Draw(v View) error {
 
 	// Status line.
 	status := make([]Cell, w)
-	badge := " " + strings.ToUpper(v.Mode) + " "
+	badge := modeBadge(v.Mode)
 	putString(status, 0, badge, modeStyle(v.Mode), w)
 	pos := fmt.Sprintf("  %d:%d", v.CurrentLine+1, v.CurrentCol+1)
 	if v.SelectionCount > 1 {
@@ -271,7 +305,7 @@ func (r *Renderer) Draw(v View) error {
 	if v.Recording != "" {
 		pos += "  " + v.Recording
 	}
-	putString(status, len(badge), pos, StyleStatus, w)
+	putString(status, len(badge), pos, StyleStatusInfo, w)
 	rows[contentH] = status
 
 	// Prompt / message line.
@@ -312,6 +346,23 @@ func (r *Renderer) Draw(v View) error {
 		}
 		fmt.Fprintf(&buf, "\x1b[%d;1H", y+1)
 		writeRow(&buf, row, w)
+	}
+
+	// Position the terminal's caret for bar/select cursors. A steady thin bar
+	// sits in the gap on the left edge of the cell, so the glyph in that cell
+	// (and every other glyph) stays visible. Hide it in the other modes and
+	// only emit changes, keeping identical frames byte-for-byte silent.
+	nextSeq := ""
+	if (mainCursor == CursorBar || mainCursor == CursorSelect) && cp.found {
+		nextSeq = fmt.Sprintf("\x1b[%d;%dH\x1b[6 q\x1b[?25h", cp.line+1, cp.col+1)
+	}
+	if nextSeq != r.cursorSeq {
+		if nextSeq == "" {
+			buf.WriteString("\x1b[?25l")
+		} else {
+			buf.WriteString(nextSeq)
+		}
+		r.cursorSeq = nextSeq
 	}
 	if _, err := io.WriteString(r.out, buf.String()); err != nil {
 		return err
@@ -428,15 +479,100 @@ func styleAt(spans []Span, pos int) Style {
 	return st
 }
 
-func selectionStyle(selections []Range, pos, lineEnd, absLine, totalLines int, base Style) Style {
+// cursorPos is the screen cell (0-based row/column) of the main caret.
+type cursorPos struct {
+	line, col int
+	found     bool
+}
+
+func (c *cursorPos) set(line, col int) {
+	if c.found {
+		return
+	}
+	c.line, c.col, c.found = line, col, true
+}
+
+// rangeHead is the caret position of a range: Head when set, otherwise Start.
+func rangeHead(sel Range) int {
+	if sel.Head != 0 {
+		return sel.Head
+	}
+	return sel.Start
+}
+
+// mainCursorInfo finds the main selection and its cursor shape. In a split
+// layout only the active pane's caret is real; other panes keep drawn styles.
+func mainCursorInfo(v View) (pos int, style CursorStyle) {
+	if len(v.Panes) > 0 {
+		for _, p := range v.Panes {
+			if p.Active {
+				style = p.Cursor
+				for _, s := range p.Selections {
+					if s.Main {
+						pos = rangeHead(s)
+						return
+					}
+				}
+				return
+			}
+		}
+		return
+	}
+	style = v.Cursor
+	for _, s := range v.Selections {
+		if s.Main {
+			pos = rangeHead(s)
+			return
+		}
+	}
+	return
+}
+
+// putCursorCell writes a character cell without covering its glyph. Bar and
+// select carets are drawn by the terminal over this cell; only the style (an
+// underline/bright attribute) marks it here. Wide runes are padded to keep
+// the following columns aligned.
+func putCursorCell(row []Cell, col int, ch rune, rw int, st Style, w int) int {
+	if rw == 0 {
+		return col
+	}
+	if rw > 2 {
+		rw = 1
+	}
+	row[col] = Cell{Rune: ch, Width: uint8(rw), Style: st}
+	for k := 1; k < rw && col+k < w; k++ {
+		row[col+k] = Cell{Width: 0, Style: st}
+	}
+	return col + rw
+}
+
+// cursorStyleFor picks the style for a cursor cell in the given shape.
+func cursorStyleFor(cursor CursorStyle, main bool) Style {
+	switch cursor {
+	case CursorBar:
+		if main {
+			return StyleCursorBarMain
+		}
+		return StyleCursorBar
+	case CursorSelect:
+		if main {
+			return StyleCursorSelectMain
+		}
+		return StyleCursorSelect
+	default:
+		if main {
+			return StyleCursorMain
+		}
+		return StyleCursor
+	}
+}
+
+func selectionStyle(selections []Range, pos, lineEnd, absLine, totalLines int, base Style, cursor CursorStyle) Style {
 	res := base
 	for _, sel := range selections {
 		if sel.Start == sel.End {
 			if pos == sel.Start {
-				if sel.Main {
-					return StyleCursorMain
-				}
-				return StyleCursor
+				return cursorStyleFor(cursor, sel.Main)
 			}
 			continue
 		}
@@ -454,36 +590,75 @@ func selectionStyle(selections []Range, pos, lineEnd, absLine, totalLines int, b
 				res = StyleSel
 			}
 		}
+		// In select mode the head of a live selection keeps its cursor style
+		// (the bar itself is drawn by the terminal's caret).
+		if cursor == CursorSelect && pos == sel.Head && sel.Head >= sel.Start && sel.Head <= sel.End {
+			return cursorStyleFor(cursor, sel.Main)
+		}
 	}
 	return res
 }
 
-func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespace) {
+// gutterWidth returns the width of the line-number column, including the
+// separator and the gap before the text. It grows with the file so wide line
+// numbers never run into the buffer content.
+func gutterWidth(totalLines int) int {
+	gw := len(strconv.Itoa(totalLines+1)) + 2
+	if gw < 4 {
+		gw = 4
+	}
+	return gw
+}
+
+// gutterNumber returns the label for an absolute 0-based line. Relative mode
+// shows the distance from the main cursor, except on the cursor line itself,
+// which keeps its absolute number (the Helix/Kakoune convention).
+func gutterNumber(absLine, currentLine int, relative bool) string {
+	if relative && absLine != currentLine {
+		d := absLine - currentLine
+		if d < 0 {
+			d = -d
+		}
+		return strconv.Itoa(d)
+	}
+	return strconv.Itoa(absLine + 1)
+}
+
+// alignRight pads a gutter label on the left so it occupies width columns.
+func alignRight(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return strings.Repeat(" ", width-len(s)) + s
+}
+
+func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespace, hl *Highlighter, noHighlight, relative bool, mainPos int, cp *cursorPos) {
 	for _, p := range panes {
 		r := p.Rect
 		if r.W < 8 || r.H < 1 {
 			continue
 		}
-		gw := len(strconv.Itoa(p.TotalLines+1)) + 2
-		if gw < 4 {
-			gw = 4
-		}
+		gw := gutterWidth(p.TotalLines)
 		if gw > r.W-2 {
 			gw = r.W - 2
 		}
 		right := minInt(r.X+r.W, w)
+		var lineSpans [][]Span
+		if !noHighlight {
+			lineSpans = hl.spans(p.Path, p.SyntaxLines, p.TopLine, len(p.Lines))
+		}
 		for y := 0; y < r.H && r.Y+y < contentH; y++ {
 			row := rows[r.Y+y]
 			abs := p.TopLine + y
 			num := "~"
 			st := StyleGutter
 			if abs < p.TotalLines {
-				num = strconv.Itoa(abs + 1)
+				num = gutterNumber(abs, p.CurrentLine, relative)
 			}
 			if p.Active && abs == p.CurrentLine {
 				st = StyleGutterCurrent
 			}
-			putString(row, r.X, strings.Repeat(" ", gw-2)+num+" ", st, right)
+			putString(row, r.X, alignRight(num, gw-2)+" ", st, right)
 			var line string
 			if y < len(p.Lines) {
 				line = p.Lines[y]
@@ -492,13 +667,21 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespa
 			if y < len(p.LineOffsets) {
 				base = p.LineOffsets[y]
 			}
+			var spans []Span
+			if y < len(lineSpans) {
+				spans = lineSpans[y]
+			}
 			col := r.X + gw
 			bytePos := 0
 			for _, ch := range line {
 				if col >= right {
 					break
 				}
-				style := selectionStyle(p.Selections, base+bytePos, base+len(line), abs, p.TotalLines, StyleNormal)
+				if p.Active && base+bytePos == mainPos {
+					cp.set(r.Y+y, col)
+				}
+				baseStyle := styleAt(spans, bytePos)
+				style := selectionStyle(p.Selections, base+bytePos, base+len(line), abs, p.TotalLines, baseStyle, p.Cursor)
 				if ch == '\t' {
 					stop := col + (8 - (col-r.X)%8)
 					if whitespace.Tab != "" {
@@ -531,15 +714,11 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespa
 					bytePos += utf8.RuneLen(ch)
 					continue
 				}
-				if rw > 2 {
-					rw = 1
-				}
-				row[col] = Cell{Rune: ch, Width: uint8(rw), Style: style}
-				for k := 1; k < rw && col+k < right; k++ {
-					row[col+k] = Cell{Width: 0, Style: style}
-				}
-				col += rw
+				col = putCursorCell(row, col, ch, rw, style, right)
 				bytePos += utf8.RuneLen(ch)
+			}
+			if p.Active && col < right && base+len(line) == mainPos {
+				cp.set(r.Y+y, col)
 			}
 			if whitespace.EOL != "" && abs+1 < p.TotalLines && col < right {
 				putGlyph(row, col, whitespace.EOL, StyleWhitespace, right)
@@ -570,21 +749,44 @@ func drawCompletion(rows [][]Cell, contentH, gw, w int, items []string, sel int)
 	// Anchor the list to the bottom: the last candidate sits directly above
 	// the status line, regardless of how many entries there are.
 	start := contentH - n
-	boxW := w - gw - 2
+	// The band must start at the first content column (gw). Starting it at
+	// gw+1 leaves column gw exposed, so the buffer's own glyph there peeks
+	// out in front of the band - a wide glyph, a narrow one or nothing at
+	// all - making the popup look shifted differently on every row.
+	boxX := gw
+	boxW := w - gw
 	if boxW > 60 {
 		boxW = 60
 	}
 	if boxW < 10 {
 		return
 	}
-	col := gw + 1
+	// Build the candidate box first: one rectangular band of fixed width
+	// spanning every row. Its edges never depend on the text in a row.
 	for i := 0; i < n; i++ {
 		st := StylePopup
 		if i == sel {
-			st = StylePopupSel
+			st = StyleCompletionSel
 		}
 		row := rows[start+i]
-		putString(row, col, " "+truncate(items[i], boxW-2), st, w)
+		for x := boxX; x < boxX+boxW && x < w; x++ {
+			row[x] = Cell{Rune: ' ', Width: 1, Style: st}
+		}
+	}
+	// Then place the names inside the box at one fixed column. Text uses the
+	// same non-bold style as its band, so the selected entry's glyphs take up
+	// exactly the same cells as every other entry.
+	textCol := boxX + 1
+	for i := 0; i < n; i++ {
+		st := StylePopup
+		if i == sel {
+			st = StyleCompletionSel
+		}
+		// Candidates may carry leading indentation; strip it here so every
+		// name starts at the same column. The caller still completes the
+		// original string.
+		name := strings.TrimLeftFunc(items[i], unicode.IsSpace)
+		putString(rows[start+i], textCol, truncate(name, boxW-2), st, w)
 	}
 }
 
@@ -606,6 +808,31 @@ func drawPopup(rows [][]Cell, contentH, gw, w int, title string, lines []string)
 	for i := 0; i < maxRows && i < len(lines); i++ {
 		putString(rows[start+i], col, " "+truncate(lines[i], w-col-2), StylePopup, w)
 	}
+}
+
+// modeBadgeWidth is the fixed cell width of the mode badge in the status line.
+// NORMAL / INSERT / VISUAL / SEARCH are six letters, so the badge is one pad on
+// each side. Keeping the width fixed stops the status info (position, LSP,
+// path, ...) from shifting when a longer mode label is shown.
+const modeBadgeWidth = 8
+
+// modeBadge renders the mode name in a fixed-width padded box. A label longer
+// than six letters (COMMAND) drops the leading pad instead of widening the
+// box: its text shifts left one cell so the first status-info cell always
+// starts at modeBadgeWidth. Shorter labels (HELP, MATCH) get trailing padding.
+func modeBadge(mode string) string {
+	name := strings.ToUpper(mode)
+	if len(name) >= modeBadgeWidth {
+		name = name[:modeBadgeWidth-1] // leave room for the trailing pad
+	}
+	badge := " " + name + " "
+	if len(badge) > modeBadgeWidth {
+		badge = name + " "
+	}
+	for len(badge) < modeBadgeWidth {
+		badge += " "
+	}
+	return badge
 }
 
 // modeStyle gives each editor mode a distinct badge color from the terminal's

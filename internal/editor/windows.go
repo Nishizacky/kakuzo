@@ -287,10 +287,16 @@ func (e *Editor) transposeWindow() {
 	}
 }
 
-func (e *Editor) paneFor(w *Window, r ui.Rect) ui.Pane {
+func (e *Editor) paneFor(w *Window, r ui.Rect, withSyntax bool) ui.Pane {
 	p := ui.Pane{
 		Rect: r, TopLine: w.scroll, TotalLines: w.buf.LineCount(),
 		Path: displayPath(w.buf.Path()), Active: w == e.activeWin,
+		Cursor: cursorStyle(e.mode),
+	}
+	if withSyntax {
+		for i := 0; i < w.buf.LineCount(); i++ {
+			p.SyntaxLines = append(p.SyntaxLines, w.buf.LineContent(i))
+		}
 	}
 	main := w.sels.Main()
 	p.CurrentLine, p.CurrentCol = w.buf.LineCol(main.Head)
@@ -303,7 +309,7 @@ func (e *Editor) paneFor(w *Window, r ui.Rect) ui.Pane {
 	}
 	for i, s := range w.sels.All() {
 		p.Selections = append(p.Selections, ui.Range{
-			Start: s.Start(), End: s.End(), Main: i == w.sels.MainIndex(),
+			Start: s.Start(), End: s.End(), Head: s.Head, Main: i == w.sels.MainIndex(),
 		})
 	}
 	return p

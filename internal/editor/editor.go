@@ -50,6 +50,20 @@ func (m Mode) String() string {
 	}
 }
 
+// cursorStyle maps the current mode to the shape drawn for the cursor cell:
+// a reverse block in normal/command modes, an underline bar in insert mode,
+// and underline + reverse in visual (select) mode.
+func cursorStyle(m Mode) ui.CursorStyle {
+	switch m {
+	case ModeInsert:
+		return ui.CursorBar
+	case ModeVisual:
+		return ui.CursorSelect
+	default:
+		return ui.CursorBlock
+	}
+}
+
 // undoMeta stores selection snapshots alongside buffer undo entries.
 type undoMeta struct {
 	before selection.SelectionSet
@@ -73,6 +87,7 @@ type Editor struct {
 	registers     map[rune][]string // named yank registers ('@' is the default)
 	register      rune              // pending register from a `"` prefix (0 = none)
 	scroll        int
+	helpTop       int // first help line shown by helpView (help-mode scroll offset)
 	size          term.Size
 	search        string
 	searchDir     int
@@ -318,7 +333,15 @@ func (e *Editor) View(size term.Size) ui.View {
 	}
 	ranges := make([]ui.Range, 0, e.sels.Len())
 	for i, s := range e.sels.All() {
-		ranges = append(ranges, ui.Range{Start: s.Start(), End: s.End(), Main: i == e.sels.MainIndex()})
+		ranges = append(ranges, ui.Range{Start: s.Start(), End: s.End(), Head: s.Head, Main: i == e.sels.MainIndex()})
+	}
+
+	var syntaxLines []string
+	if e.cfg.Highlight {
+		syntaxLines = make([]string, 0, e.buf.LineCount())
+		for i := 0; i < e.buf.LineCount(); i++ {
+			syntaxLines = append(syntaxLines, e.buf.LineContent(i))
+		}
 	}
 
 	completion := e.completionLabels()
@@ -339,6 +362,7 @@ func (e *Editor) View(size term.Size) ui.View {
 		Path:           displayPath(e.buf.Path()),
 		Modified:       e.buf.Dirty(),
 		Mode:           e.mode.String(),
+		Cursor:         cursorStyle(e.mode),
 		Message:        e.message,
 		MsgError:       e.msgError,
 		CurrentLine:    line,
@@ -353,6 +377,9 @@ func (e *Editor) View(size term.Size) ui.View {
 		LSPStatus:      e.lspStatus,
 		Completion:     completion,
 		CompletionSel:  completionSel,
+		NoHighlight:    !e.cfg.Highlight,
+		RelativeLines:  e.cfg.RelativeLines,
+		SyntaxLines:    syntaxLines,
 		Whitespace: ui.Whitespace{
 			Tab:      e.cfg.Whitespace.Tab,
 			Space:    e.cfg.Whitespace.Space,
@@ -393,7 +420,7 @@ func (e *Editor) View(size term.Size) ui.View {
 			if r.W <= 0 || r.H <= 0 {
 				continue
 			}
-			v.Panes = append(v.Panes, e.paneFor(win, r))
+			v.Panes = append(v.Panes, e.paneFor(win, r, e.cfg.Highlight))
 		}
 		v.Path += " [" + itoaN(e.indexOfWindow(e.activeWin)+1) + "/" + itoaN(len(e.wins)) + "]"
 	}
@@ -442,6 +469,7 @@ func (e *Editor) Run(t *term.Terminal) error {
 	defer e.stopLSP()
 
 	r := ui.NewRenderer(t)
+	defer r.Close()
 	keyCh := make(chan term.Key, 32)
 	errCh := make(chan error, 1)
 	go func() {

@@ -22,6 +22,13 @@ type Config struct {
 	// (opt-in, for terminals that send Option/Alt this way). Default false
 	// keeps ESC then rune, so fast Esc+key sequences are never swallowed.
 	AltEsc bool `json:"alt_esc"`
+	// Highlight enables lightweight, language-aware syntax highlighting.
+	// Set false to render every file type as plain text.
+	Highlight bool `json:"highlight"`
+	// RelativeLines makes the gutter show each line's distance from the
+	// cursor instead of its absolute number. The cursor line still shows
+	// its absolute number. Default false (absolute line numbers).
+	RelativeLines bool `json:"relative_lines"`
 	// Whitespace controls the visualisation of tabs, spaces and line breaks.
 	// Its zero value (the default) leaves rendering untouched.
 	Whitespace WhitespaceConfig `json:"whitespace"`
@@ -34,9 +41,11 @@ type Config struct {
 // Load() and DefaultTOML(), so the config file printed by
 // `kz --config-defaults` always matches what the editor actually uses.
 const (
-	defaultTabSize = 4
-	defaultNoLSP   = false
-	defaultAltEsc  = false
+	defaultTabSize       = 4
+	defaultNoLSP         = false
+	defaultAltEsc        = false
+	defaultHighlight     = true
+	defaultRelativeLines = false
 )
 
 // defaultKeyModes are the empty key tables included in the generated config
@@ -50,11 +59,13 @@ func Default() Config {
 		keys[mode] = map[string]string{}
 	}
 	return Config{
-		Servers: map[string][]string{},
-		NoLSP:   defaultNoLSP,
-		TabSize: defaultTabSize,
-		AltEsc:  defaultAltEsc,
-		Keys:    keys,
+		Servers:       map[string][]string{},
+		NoLSP:         defaultNoLSP,
+		TabSize:       defaultTabSize,
+		AltEsc:        defaultAltEsc,
+		Highlight:     defaultHighlight,
+		RelativeLines: defaultRelativeLines,
+		Keys:          keys,
 	}
 }
 
@@ -70,6 +81,8 @@ func DefaultTOML() string {
 	fmt.Fprintf(&b, "tab_size = %d\n", c.TabSize)
 	fmt.Fprintf(&b, "no_lsp = %t\n", c.NoLSP)
 	fmt.Fprintf(&b, "alt_esc = %t\n", c.AltEsc)
+	fmt.Fprintf(&b, "highlight = %t # false: render all files as plain text\n", c.Highlight)
+	fmt.Fprintf(&b, "relative_lines = %t # true: gutter shows distance from the cursor\n", c.RelativeLines)
 	b.WriteString("\n# Whitespace display. Empty glyphs leave rendering untouched (the default).\n")
 	b.WriteString("# Example: tab = \"→\", space = \"·\", eol = \"↵\"\n")
 	b.WriteString("[whitespace]\n")
@@ -162,6 +175,12 @@ func applyTOML(cfg *Config, doc map[string]any) {
 	}
 	if v, ok := doc["alt_esc"].(bool); ok {
 		cfg.AltEsc = v
+	}
+	if v, ok := doc["highlight"].(bool); ok {
+		cfg.Highlight = v
+	}
+	if v, ok := doc["relative_lines"].(bool); ok {
+		cfg.RelativeLines = v
 	}
 	if ws, ok := doc["whitespace"].(map[string]any); ok {
 		if v, ok := ws["tab"].(string); ok {

@@ -66,8 +66,7 @@ func (e *Editor) HandleKey(k term.Key) {
 		e.mutated = false
 	}()
 	if k.Type == term.KeyF1 {
-		e.mode = ModeHelp
-		e.clearCount()
+		e.openHelp()
 		return
 	}
 	if k.Mod == term.ModCtrl {
@@ -270,8 +269,38 @@ func (e *Editor) matchKeyRaw(k term.Key) {
 }
 
 func (e *Editor) helpKeyRaw(k term.Key) {
+	// A pending `g` chord jumps to the top with `gg` (mirrors normal mode).
+	if e.pending == "g" {
+		e.pending = ""
+		if k.IsRune('g') {
+			e.helpTop = 0
+		}
+		return
+	}
 	if k.Type == term.KeyEsc || k.Type == term.KeyEnter || k.IsRune('?') || k.IsRune('q') {
 		e.mode = ModeNormal
+		return
+	}
+	page := visibleHeight(e.size)
+	if page < 1 {
+		page = 1
+	}
+	switch {
+	case k.IsRune('j'), k.Type == term.KeyDown:
+		e.helpScroll(1)
+	case k.IsRune('k'), k.Type == term.KeyUp:
+		e.helpScroll(-1)
+	case k.Type == term.KeyPgDn, k.IsCtrl('d'), k.IsCtrl('f'), k.IsRune(' '):
+		e.helpScroll(page)
+	case k.Type == term.KeyPgUp, k.IsCtrl('u'), k.IsCtrl('b'):
+		e.helpScroll(-page)
+	case k.Type == term.KeyHome:
+		e.helpTop = 0
+	case k.Type == term.KeyEnd, k.IsRune('G'):
+		e.helpTop = len(helpLines)
+		e.helpTop = helpClamp(e.helpTop, page)
+	case k.IsRune('g'):
+		e.pending = "g"
 	}
 }
 
@@ -376,22 +405,114 @@ func (e *Editor) insertKeyRaw(k term.Key) {
 	case term.KeyDelete:
 		e.deleteCharForward()
 		return
+	case term.KeyLeft:
+		if k.Mod == term.ModCtrl || k.Mod == term.ModAlt {
+			e.insertNavigate(selection.PrevWord(false), true)
+		} else {
+			e.insertNavigate(selection.CharLeft, true)
+		}
+		return
+	case term.KeyRight:
+		if k.Mod == term.ModCtrl || k.Mod == term.ModAlt {
+			e.insertNavigate(selection.NextWord(false), true)
+		} else {
+			e.insertNavigate(selection.CharRight, true)
+		}
+		return
 	case term.KeyUp:
-		if len(e.completions) > 0 && e.compSel > 0 {
-			e.compSel--
+		// While the completion popup is open, Up/Down only change the
+		// highlighted entry so the caret stays at the completion site.
+		if len(e.completions) > 0 {
+			if e.compSel > 0 {
+				e.compSel--
+			}
+			return
+		}
+		if k.Mod == term.ModCtrl {
+			e.insertNavigate(selection.FileStart, true)
+		} else {
+			e.insertNavigate(selection.LineUp(e.desiredCol), false)
 		}
 		return
 	case term.KeyDown:
-		if len(e.completions) > 0 && e.compSel+1 < len(e.completions) {
-			e.compSel++
+		if len(e.completions) > 0 {
+			if e.compSel+1 < len(e.completions) {
+				e.compSel++
+			}
+			return
+		}
+		if k.Mod == term.ModCtrl {
+			e.insertNavigate(selection.FileEnd, true)
+		} else {
+			e.insertNavigate(selection.LineDown(e.desiredCol), false)
+		}
+		return
+	case term.KeyHome:
+		if k.Mod == term.ModCtrl {
+			e.insertNavigate(selection.FileStart, true)
+		} else {
+			e.insertNavigate(selection.LineStart, true)
+		}
+		return
+	case term.KeyEnd:
+		if k.Mod == term.ModCtrl {
+			e.insertNavigate(selection.FileEnd, true)
+		} else {
+			e.insertNavigate(selection.LineEnd, true)
+		}
+		return
+	case term.KeyPgUp:
+		if k.Mod == term.ModCtrl {
+			e.insertNavigate(selection.FileStart, true)
+		} else {
+			e.insertPage(false)
+		}
+		return
+	case term.KeyPgDn:
+		if k.Mod == term.ModCtrl {
+			e.insertNavigate(selection.FileEnd, true)
+		} else {
+			e.insertPage(true)
 		}
 		return
 	case term.KeyRune:
+		if k.Mod == term.ModCtrl {
+			switch k.Rune {
+			case 'a': // nano-style beginning of line
+				e.insertNavigate(selection.LineStart, true)
+				return
+			case 'e': // nano-style end of line
+				e.insertNavigate(selection.LineEnd, true)
+				return
+			}
+		}
 		if k.Mod == term.ModNone && k.Rune >= 0x20 {
 			e.typedBuf += string(k.Rune)
 			e.insertRune(k.Rune)
 		}
 	}
+}
+
+// insertNavigate moves every insert cursor with a motion without leaving
+// insert mode. The caret stays collapsed, the completion popup is dismissed,
+// and the typed run is ended so `.` does not replay text typed before the move.
+func (e *Editor) insertNavigate(m selection.Motion, syncCol bool) {
+	e.applyMotion(m, 1, syncCol)
+	e.sels = e.sels.Collapse()
+	e.completions = nil
+	e.typedBuf = ""
+}
+
+// insertPage moves the caret by one visible screen; View scrolls to follow.
+func (e *Editor) insertPage(forward bool) {
+	m := selection.LineUp(e.desiredCol)
+	if forward {
+		m = selection.LineDown(e.desiredCol)
+	}
+	e.repeatMotion(m, visibleHeight(e.size), false)
+	e.sels = e.sels.Collapse()
+	e.completions = nil
+	e.typedBuf = ""
 }
 
 func (e *Editor) extend(m selection.Motion, syncCol bool) {
@@ -414,11 +535,13 @@ func (e *Editor) repeatMotion(m selection.Motion, n int, syncCol bool) {
 	}
 }
 
-// moveCursor is hjkl/arrow navigation: in normal mode it moves the cursor
-// without leaving an underlined selection, so it looks and behaves like plain
-// movement. Visual mode keeps the selection-first behaviour (the motion
-// extends the selection).
-func (e *Editor) moveCursor(m selection.Motion, n int, syncCol bool) {
+// applyMotion applies a goto/navigation motion n times. In normal mode it
+// replaces the selection with a collapsed cursor at the new head (plain
+// movement); in visual/select mode it extends the selection from its anchor.
+// Word motions (w/W/b/B/e/E) use repeatMotion directly and keep extending the
+// selection in both modes. Selection-producing commands (x, %, search, text
+// objects, ...) are not motions and keep their own behaviour in both modes.
+func (e *Editor) applyMotion(m selection.Motion, n int, syncCol bool) {
 	e.repeatMotion(m, n, syncCol)
 	if e.mode == ModeNormal {
 		e.sels = e.sels.Collapse()
@@ -447,13 +570,13 @@ func (e *Editor) normalKeyRaw(k term.Key) {
 	if k.Type == term.KeyRune && k.Mod == term.ModNone {
 		switch k.Rune {
 		case 'h':
-			e.moveCursor(selection.CharLeft, n, true)
+			e.applyMotion(selection.CharLeft, n, true)
 		case 'l':
-			e.moveCursor(selection.CharRight, n, true)
+			e.applyMotion(selection.CharRight, n, true)
 		case 'k':
-			e.moveCursor(selection.LineUp(e.desiredCol), n, false)
+			e.applyMotion(selection.LineUp(e.desiredCol), n, false)
 		case 'j':
-			e.moveCursor(selection.LineDown(e.desiredCol), n, false)
+			e.applyMotion(selection.LineDown(e.desiredCol), n, false)
 		case 'w':
 			e.repeatMotion(selection.NextWord(false), n, true)
 		case 'W':
@@ -467,16 +590,16 @@ func (e *Editor) normalKeyRaw(k term.Key) {
 		case 'E':
 			e.repeatMotion(selection.EndWord(true), n, true)
 		case '0':
-			e.extend(selection.LineStart, true)
+			e.applyMotion(selection.LineStart, 1, true)
 		case '$':
-			e.extend(selection.LineEnd, true)
+			e.applyMotion(selection.LineEnd, 1, true)
 		case 'G':
 			e.pushJump(e.sels.Main().Head)
-			e.extend(selection.FileEnd, true)
+			e.applyMotion(selection.FileEnd, 1, true)
 		case 'H':
-			e.extend(selection.ScreenTop(e.scroll), true)
+			e.applyMotion(selection.ScreenTop(e.scroll), 1, true)
 		case 'L':
-			e.extend(selection.ScreenBottom(e.scroll+visibleHeight(e.size)), true)
+			e.applyMotion(selection.ScreenBottom(e.scroll+visibleHeight(e.size)), 1, true)
 		case 'x':
 			e.selectLines(false, n)
 		case 'X':
@@ -593,17 +716,17 @@ func (e *Editor) normalKeyRaw(k term.Key) {
 	}
 	switch k.Type {
 	case term.KeyLeft:
-		e.moveCursor(selection.CharLeft, n, true)
+		e.applyMotion(selection.CharLeft, n, true)
 	case term.KeyRight:
-		e.moveCursor(selection.CharRight, n, true)
+		e.applyMotion(selection.CharRight, n, true)
 	case term.KeyUp:
-		e.moveCursor(selection.LineUp(e.desiredCol), n, false)
+		e.applyMotion(selection.LineUp(e.desiredCol), n, false)
 	case term.KeyDown:
-		e.moveCursor(selection.LineDown(e.desiredCol), n, false)
+		e.applyMotion(selection.LineDown(e.desiredCol), n, false)
 	case term.KeyHome:
-		e.extend(selection.LineStart, true)
+		e.applyMotion(selection.LineStart, 1, true)
 	case term.KeyEnd:
-		e.extend(selection.LineEnd, true)
+		e.applyMotion(selection.LineEnd, 1, true)
 	case term.KeyEsc:
 		if e.pending != "" {
 			e.pending = ""
@@ -658,7 +781,10 @@ func (e *Editor) chordKey(k term.Key) {
 			e.startLabelJump()
 		case 'g':
 			e.pushJump(e.sels.Main().Head)
-			e.extend(selection.FileStart, true)
+			e.applyMotion(selection.FileStart, 1, true)
+		case 'e':
+			e.pushJump(e.sels.Main().Head)
+			e.applyMotion(selection.FileEnd, 1, true)
 		case 'd':
 			e.requestDefinition()
 		case 'h':
@@ -677,7 +803,7 @@ func (e *Editor) chordKey(k term.Key) {
 		inclusive := prefix == "f" || prefix == "F"
 		m := selection.FindChar(r, forward, inclusive)
 		e.lastFind = m
-		e.extend(m, true)
+		e.applyMotion(m, 1, true)
 	case "r":
 		e.replaceSelections(r)
 	case "vi", "va", "mi", "ma":

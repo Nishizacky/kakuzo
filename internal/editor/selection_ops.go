@@ -235,8 +235,7 @@ func (e *Editor) repeatLastFind() {
 		e.setError("no last find")
 		return
 	}
-	e.sels = e.sels.Extend(e.buf, e.lastFind)
-	e.syncDesiredCol()
+	e.applyMotion(e.lastFind, 1, true)
 }
 
 // ---------- T16: rotate main selection / contents ----------

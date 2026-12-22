@@ -68,6 +68,33 @@ func TestParseTOMLAltEsc(t *testing.T) {
 	}
 }
 
+func TestParseTOMLHighlight(t *testing.T) {
+	doc, err := parseTOML([]byte("highlight = false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	applyTOML(&cfg, doc)
+	if cfg.Highlight {
+		t.Fatal("applyTOML did not disable highlighting")
+	}
+}
+
+func TestParseTOMLRelativeLines(t *testing.T) {
+	doc, err := parseTOML([]byte("relative_lines = true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	applyTOML(&cfg, doc)
+	if !cfg.RelativeLines {
+		t.Fatal("applyTOML did not enable relative line numbers")
+	}
+	if Default().RelativeLines {
+		t.Fatal("relative line numbers should be off by default")
+	}
+}
+
 func TestParseTOMLStringEscapes(t *testing.T) {
 	doc, err := parseTOML([]byte("a = \"line\\n\\\"q\\\"\\u2603\"\nb = 'raw\\n'\n"))
 	if err != nil {
@@ -82,7 +109,8 @@ func TestDefaultTOMLMatchesDefaults(t *testing.T) {
 	src := DefaultTOML()
 	for _, want := range []string{
 		"tab_size = " + strconv.Itoa(defaultTabSize),
-		"no_lsp = false", "alt_esc = false", "[whitespace]",
+		"no_lsp = false", "alt_esc = false", "highlight = true",
+		"relative_lines = false", "[whitespace]",
 		"tab = \"\"", "space = \"\"", "eol = \"\"", "trailing = false",
 		"[servers]", "[keys.normal]", "[keys.insert]",
 	} {

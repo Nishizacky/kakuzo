@@ -4,7 +4,6 @@ package term
 
 import (
 	"errors"
-	"os"
 	"syscall"
 	"unsafe"
 )
@@ -159,10 +158,6 @@ func termSize(fd uintptr) (Size, error) {
 		return Size{}, errors.New("console has zero size")
 	}
 	return Size{Cols: cols, Rows: rows}, nil
-}
-
-func isTimeout(err error) bool {
-	return errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, syscall.Errno(258))
 }
 
 func initConsoleOutput(uintptr) error { return nil }

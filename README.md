@@ -1,9 +1,10 @@
 # kz
 
-A small, dependency-free, **selection-first** terminal editor inspired by
+A small, **selection-first** terminal editor inspired by
 [Kakoune](https://kakoune.org) and [Helix](https://helix-editor.com), written in
-pure Go with **built-in LSP** — no plugins, no external modules, one static
-binary for macOS, Linux, and Windows.
+pure Go with **built-in LSP** — no plugins, one static binary for macOS, Linux,
+and Windows. Syntax highlighting uses TextMate grammars (the same format as
+VS Code), with textmate-go as the only external dependency.
 
 ```
 kz [options] [file]
@@ -14,9 +15,11 @@ kz [options] [file]
 Vim composes `operator + motion`. `kz` (like Kakoune and Helix) keeps a **set of
 selections** as its primary state:
 
-- Motions **extend** the selection instead of moving an isolated cursor. In
-  normal mode `h` / `j` / `k` / `l` (and the arrow keys) are plain cursor
-  movement; in visual mode they extend the selection.
+- Word motions (`w` / `b` / `e` and `W` / `B` / `E`) **extend** the selection in
+  both normal and visual mode. Goto/navigation motions (`h` / `j` / `k` / `l`,
+  arrows, `0` / `$`, `gg` / `ge` / `G`, `H` / `L`, `f` / `t`) are plain cursor
+  movement in normal mode; press `v` for visual/select mode to make them
+  extend the selection instead. Editing commands then act on the selection.
 - Editing commands (`d`, `c`, `y`, `p`, `r`, ...) act on **all selections at
   once**.
 - `;` collapses selections to cursors; `Alt-;` flips their direction.
@@ -42,14 +45,29 @@ not a heavyweight modal IDE.
 - Colors follow the terminal emulator's theme: only standard ANSI SGR
   attributes and the eight base palette colors are used (no 256-color or
   truecolor overrides). The mode badge changes color by mode — normal is blue,
-  insert is green, visual/select is magenta.
+  insert is green, visual/select is magenta. Everything after the badge (cursor
+  position, diagnostics, LSP status, file name) uses a fixed black background
+  with bright gray text, so it stays unobtrusive and never inherits the badge
+  color. The cursor shape changes too:
+  a reverse-video **block** in normal mode, a thin vertical **bar** in insert
+  mode, and the same bar over an underlined selection in visual/select mode.
+  The bar is the terminal's own caret, positioned on the boundary between two
+  characters, so it never covers a glyph.
+- Syntax highlighting with TextMate grammars (VS Code compatible) via
+  [textmate-go](https://github.com/eugenioenko/textmate-go): keywords, strings,
+  numbers, comments, functions, types, variables, operators, punctuation and
+  markup are all styled from a terminal palette. 124 bundled grammars, selected
+  by filename; unknown types render plain. Set `highlight = false` for plain text.
+- Line numbers in the gutter, right-aligned so they never overlap the file
+  text. Set `relative_lines = true` to show each line's distance from the
+  cursor instead (the cursor line keeps its absolute number).
 - Optional whitespace visualisation (tabs, spaces, line breaks) via
   `[whitespace]` config; disabled by default so rendering is unchanged.
 
 ## Build
 
-Requires Go 1.27 or newer. The module has **no dependencies** and is built with
-`CGO_ENABLED=0`.
+Requires Go 1.27 or newer. Built with `CGO_ENABLED=0`; the only dependencies
+are `textmate-go` and its `regexp2` fork for syntax highlighting.
 
 ```sh
 go build -o kz .          # native binary
@@ -73,18 +91,22 @@ kz --version
 to stdout, generated directly from the built-in defaults. Redirect it to get
 started: `kz --config-defaults > ~/.config/kz/config.toml`.
 
-Press `F1` or type `:help` at any time to see the in-editor keymap. Type `?`
-for a backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
+Press `F1` or type `:help` at any time to see the in-editor keymap. Scroll it
+with `j`/`k`, arrows, `PgUp`/`PgDn` (or `Space`), `gg`/`G` (or `Home`/`End`);
+press `?`, `q`, `Enter` or `Esc` to close. Type `?` in normal mode for a
+backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
 
 ### Keymap
 
 | Keys | Action |
 | --- | --- |
-| `h j k l`, arrows | plain cursor movement in normal mode; extend selection in visual mode (keeps desired column) |
+| Goto/navigation motions | plain cursor movement in normal mode; extend selection in visual mode |
+| `h j k l`, arrows | character / visual line (keeps desired column) |
 | `[n]<motion>` | repeat a motion `n` times (`2w`, `3e`, `2b`, `12j`, `5l`, `2x`) |
-| `w b e`, `W B E` | next/previous word start, word end, and WORD equivalents |
+| `w b e`, `W B E` | next/previous word start, word end, WORD equivalents — extend selection in both modes |
 | `0 $`, `Home End` | line start / line end |
-| `gg`, `G`, `H`, `L` | file start, file end, screen top, screen bottom |
+| `gg`, `ge`, `G` | file start, file end, file end |
+| `H`, `L` | screen top / screen bottom |
 | `f t F T <char>` | find character (forward/backward, inclusive/exclusive) |
 | `x`, `X`, `%` | select whole lines, only the current line, whole file |
 | `;`, `Alt-;` | collapse to cursors, flip selection direction |
@@ -99,6 +121,7 @@ for a backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
 | `/pattern`, `?pattern`, `n`, `N` | forward/backward regex search, next/previous match |
 | `vi<obj>`, `va<obj>` | inner / around text object (`w W l ( { [ < " ' \``) |
 | `i`, `a`, `I`, `A` | insert at selection start/end, first non-space, line end |
+| Insert-mode caret moves | arrows, `Home`/`End`, `PgUp`/`PgDn` move the caret without leaving insert (nano-style); `Ctrl-a`/`Ctrl-e` line start/end, `Ctrl-Home`/`Ctrl-End` file start/end, `Ctrl-`/`Alt-`arrows by word |
 | `o`, `O` | open a line below / above |
 | `d`, `c`, `y`, `p`, `P` | delete, change, yank, paste after/before (delete/change auto-yank) |
 | `Alt-d`, `Alt-c` | delete / change without updating the yank register |
@@ -115,7 +138,8 @@ for a backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
 | `Ctrl-w` | split-window menu: `nv ns s v h j k l w q o HJKL t` |
 | `Space f` | fuzzy file picker (`Ctrl-v` / `Ctrl-s` open in a split) |
 | `:sh`, `!`, `Alt-!`, `\|`, `Alt-\|` | shell output, insert output, filter selections |
-| `F1`, `:help`, `Esc`, `Ctrl+q` | help, close prompt, quit |
+| `F1`, `:help` | open help; `j/k`/arrows or `PgUp`/`PgDn` scroll, `gg`/`G` or `Home`/`End` jump, `?`/`q`/`Enter`/`Esc` close |
+| `Esc`, `Ctrl+q` | close prompt, quit |
 
 ### Commands
 
@@ -155,6 +179,8 @@ conflict, and `XDG_CONFIG_HOME` is respected):
 tab_size = 4
 no_lsp = false
 alt_esc = false   # true: ESC + printable rune becomes Alt+rune (macOS Option)
+highlight = true  # false: render every file type as plain text
+relative_lines = false  # true: gutter shows distance from the cursor
 
 # Leave the glyphs empty (the default) to keep rendering untouched.
 [whitespace]
@@ -219,10 +245,14 @@ Set `KZ_NO_LSP=1` to disable LSP for a session.
   the editor's `buf`/`sels`/`scroll` fields.
 - Terminal input shares one UTF-8/ANSI decoder on all platforms; OS-specific
   files only implement raw mode, terminal size, and restore.
+- `internal/ui/highlight.go` keeps one textmate-go grammar registry and an
+  incrementally tokenized `Document` per file path. `Editor.View` passes the
+  full buffer lines so multi-line constructs (block comments, docstrings) stay
+  correct; token categories map to standard ANSI styles.
 
 ## Tests
 
-All tests are headless and use the standard library only:
+All tests are headless (no PTY required):
 
 ```sh
 go vet ./...

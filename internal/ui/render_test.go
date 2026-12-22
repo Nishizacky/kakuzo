@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestRuneWidth(t *testing.T) {
@@ -45,6 +48,242 @@ func TestModeBadgeColorsRendered(t *testing.T) {
 			t.Errorf("mode %s: missing badge color %q in %q", tc.mode, tc.code, buf.String())
 		}
 	}
+}
+
+func TestModeBadgeHasFixedWidth(t *testing.T) {
+	// COMMAND is one letter longer than the other modes; its badge must stay
+	// the same width so the info after it never shifts a column.
+	for _, mode := range []string{"NORMAL", "INSERT", "VISUAL", "COMMAND"} {
+		var buf strings.Builder
+		r := NewRenderer(&buf)
+		if err := r.Draw(View{
+			Lines: []string{"x"}, LineOffsets: []int{0}, TopLine: 0,
+			TotalLines: 1, Width: 40, Height: 6, Path: "test.txt", Mode: mode,
+			CurrentLine: 0, CurrentCol: 0, SelectionCount: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		badge := modeBadge(mode)
+		if len(badge) != modeBadgeWidth {
+			t.Errorf("mode %s: badge %q width = %d, want %d", mode, badge, len(badge), modeBadgeWidth)
+		}
+		status := r.prev[6-2]
+		for i, ch := range badge {
+			if status[i].Rune != ch {
+				t.Errorf("mode %s: badge cell %d = %q, want %q", mode, i, status[i].Rune, ch)
+			}
+			if status[i].Style == StyleStatusInfo {
+				t.Errorf("mode %s: badge cell %d uses status-info style", mode, i)
+			}
+		}
+		if got := status[modeBadgeWidth].Style; got != StyleStatusInfo {
+			t.Errorf("mode %s: status info starts with style %d at cell %d, want %d", mode, got, modeBadgeWidth, StyleStatusInfo)
+		}
+		r.Close()
+	}
+}
+
+func TestStatusLineInfoUsesFixedSubtleStyle(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	if err := r.Draw(View{
+		Lines: []string{"x"}, LineOffsets: []int{0}, TopLine: 0,
+		TotalLines: 1, Width: 40, Height: 6, Path: "some/file.go", Mode: "NORMAL",
+		CurrentLine: 0, CurrentCol: 0, SelectionCount: 1,
+		Diagnostics: map[int]string{0: "error"},
+		LSPStatus:   "python3",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	fixed := "\x1b[0;37;40m"
+	if !strings.Contains(out, fixed) {
+		t.Fatalf("status info style %q not rendered in %q", fixed, out)
+	}
+	// The badge keeps its mode color; everything after it (cursor position,
+	// diagnostics, LSP status, path) shares the fixed, unobtrusive background.
+	seg := strings.SplitN(strings.SplitN(out, fixed, 2)[1], "\x1b[K", 2)[0]
+	for _, want := range []string{"1:1", "✗1", "python3", "some/file.go"} {
+		if !strings.Contains(seg, want) {
+			t.Errorf("status info %q missing from fixed-style segment %q", want, seg)
+		}
+	}
+}
+
+func TestCursorStyleByMode(t *testing.T) {
+	cases := []struct {
+		name   string
+		cursor CursorStyle
+		want   Style
+		others []Style
+	}{
+		{"normal", CursorBlock, StyleCursorMain, []Style{StyleCursorBarMain, StyleCursorSelectMain}},
+		{"insert", CursorBar, StyleCursorBarMain, []Style{StyleCursorMain, StyleCursorSelectMain}},
+		{"select", CursorSelect, StyleCursorSelectMain, []Style{StyleCursorMain, StyleCursorBarMain}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			r := NewRenderer(&buf)
+			defer r.Close()
+			if err := r.Draw(View{
+				Lines: []string{"abc"}, LineOffsets: []int{0}, TopLine: 0,
+				TotalLines: 1, Width: 20, Height: 6, Path: "test.txt", Mode: tc.name,
+				Cursor: tc.cursor, CurrentLine: 0, CurrentCol: 0,
+				Selections: []Range{{Start: 0, End: 0, Head: 0, Main: true}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got := r.prev[0][gutterWidth(1)]
+			if got.Style != tc.want {
+				t.Errorf("cursor cell style = %d, want %d", got.Style, tc.want)
+			}
+			// The caret is an overlay: the character under it must survive.
+			if got.Rune != 'a' {
+				t.Errorf("cursor cell rune = %q, want 'a' (glyph must not be hidden)", got.Rune)
+			}
+			for _, other := range tc.others {
+				for _, row := range r.prev {
+					for _, cell := range row {
+						if cell.Width > 0 && cell.Style == other {
+							t.Errorf("unexpected cursor style %d present in frame", other)
+						}
+					}
+				}
+			}
+			out := buf.String()
+			if tc.cursor != CursorBlock {
+				gw := gutterWidth(1)
+				seq := fmt.Sprintf("\x1b[1;%dH\x1b[6 q\x1b[?25h", gw+1)
+				if !strings.Contains(out, seq) {
+					t.Errorf("frame does not position the bar caret at the cursor cell: %q", out)
+				}
+			}
+			for y, row := range r.prev {
+				for x := gutterWidth(1); x < len(row); x++ {
+					if row[x].Width > 0 && row[x].Rune == '│' {
+						t.Errorf("cell (%d,%d) is the old bar glyph; characters must stay visible", y, x)
+					}
+				}
+			}
+			if !strings.Contains(out, sgr(tc.want)) {
+				t.Errorf("frame does not emit the cursor SGR %q: %q", sgr(tc.want), out)
+			}
+		})
+	}
+}
+
+func TestSelectCursorHeadOverSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		headCol   int
+		bodyCol   int
+		selection Range
+	}{
+		{"forward", 4, 1, Range{Start: 1, End: 4, Head: 4, Main: true}},
+		{"backward", 1, 3, Range{Start: 1, End: 4, Head: 1, Main: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			r := NewRenderer(&buf)
+			defer r.Close()
+			if err := r.Draw(View{
+				Lines: []string{"abcde"}, LineOffsets: []int{0}, TopLine: 0,
+				TotalLines: 1, Width: 20, Height: 6, Path: "test.txt", Mode: "VISUAL",
+				Cursor: CursorSelect, CurrentLine: 0, CurrentCol: tc.headCol,
+				Selections: []Range{tc.selection},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			gw := gutterWidth(1)
+			head := r.prev[0][gw+tc.headCol]
+			if head.Style != StyleCursorSelectMain {
+				t.Errorf("head style = %d, want StyleCursorSelectMain", head.Style)
+			}
+			if want := rune("abcde"[tc.headCol]); head.Rune != want {
+				t.Errorf("head rune = %q, want %q (selection head glyph must stay visible)", head.Rune, want)
+			}
+			if got := r.prev[0][gw+tc.bodyCol].Style; got != StyleSelMain {
+				t.Errorf("selection body style = %d, want StyleSelMain", got)
+			}
+			if got := r.prev[0][gw].Style; got != StyleNormal {
+				t.Errorf("outside selection style = %d, want StyleNormal", got)
+			}
+		})
+	}
+}
+
+// TestBarCursorOverlaysGlyphs checks that insert/select carets never replace a
+// character: the caret is the terminal's own thin bar, positioned on the cell
+// boundary, while every glyph remains in the frame.
+func TestBarCursorOverlaysGlyphs(t *testing.T) {
+	cases := []struct {
+		name   string
+		cursor CursorStyle
+		line   string
+		head   int
+		col    int // expected 1-based caret column
+	}{
+		{"insert middle", CursorBar, "abc", 1, 6},
+		{"insert end of line", CursorBar, "abc", 3, 8},
+		{"select head", CursorSelect, "abcde", 2, 7},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			r := NewRenderer(&buf)
+			defer r.Close()
+			if err := r.Draw(View{
+				Lines: []string{tc.line}, LineOffsets: []int{0}, TopLine: 0,
+				TotalLines: 1, Width: 30, Height: 6, Path: "test.txt",
+				Cursor:     tc.cursor,
+				Selections: []Range{{Start: tc.head, End: tc.head, Head: tc.head, Main: true}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			gw := gutterWidth(1)
+			for i, ch := range tc.line {
+				if got := r.prev[0][gw+i].Rune; got != ch {
+					t.Errorf("cell %d rune = %q, want %q (glyph hidden by caret)", i, got, ch)
+				}
+			}
+			seq := fmt.Sprintf("\x1b[1;%dH\x1b[6 q\x1b[?25h", tc.col)
+			if !strings.Contains(buf.String(), seq) {
+				t.Errorf("caret not placed at column %d: %q", tc.col, buf.String())
+			}
+		})
+	}
+
+	// Whitespace glyphs are drawn with the same overlay rule: the marker in
+	// the cursor cell stays visible, and the caret sits on its left boundary.
+	t.Run("whitespace glyphs", func(t *testing.T) {
+		var buf strings.Builder
+		r := NewRenderer(&buf)
+		defer r.Close()
+		if err := r.Draw(View{
+			Lines: []string{"a\tb c"}, LineOffsets: []int{0}, TopLine: 0,
+			TotalLines: 1, Width: 30, Height: 6, Path: "test.txt",
+			Cursor: CursorBar, Whitespace: Whitespace{Tab: "→", Space: "·"},
+			Selections: []Range{{Start: 1, End: 1, Head: 1, Main: true}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		gw := gutterWidth(1)
+		row := r.prev[0]
+		for x := gw; x < len(row); x++ {
+			if row[x].Width > 0 && row[x].Rune == '│' {
+				t.Fatalf("cell %d still uses the old bar glyph", x)
+			}
+		}
+		got := renderedCells(r, 0, gw+7)
+		if want := alignRight("1", gw-2) + "│ a→  b·c"; got != want {
+			t.Errorf("row = %q, want %q", got, want)
+		}
+		seq := fmt.Sprintf("\x1b[1;%dH\x1b[6 q\x1b[?25h", gw+2)
+		if !strings.Contains(buf.String(), seq) {
+			t.Errorf("caret not placed on the tab glyph: %q", buf.String())
+		}
+	})
 }
 
 func TestWhitespaceGlyphsRendered(t *testing.T) {
@@ -103,7 +342,7 @@ func TestCompletionMenuRendered(t *testing.T) {
 			t.Errorf("completion menu missing %q in %q", want, out)
 		}
 	}
-	if !strings.Contains(out, sgr(StylePopupSel)) {
+	if !strings.Contains(out, sgr(StyleCompletionSel)) {
 		t.Error("selected completion entry is not highlighted")
 	}
 }
@@ -153,6 +392,184 @@ func TestCompletionMenuBottomAligned(t *testing.T) {
 	}
 	if got := rowOfText(t, out, "wq"); got != 7 {
 		t.Errorf("third candidate row = %d, want 7", got)
+	}
+}
+
+func TestCompletionSelectionStyleDoesNotBoldText(t *testing.T) {
+	code := sgr(StyleCompletionSel)
+	if !strings.Contains(code, "7") {
+		t.Fatalf("selected completion band is not reversed: %q", code)
+	}
+	for _, part := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(code, "\x1b["), "m"), ";") {
+		if part == "1" {
+			t.Fatalf("selected completion style is bold, so its glyphs shift: %q", code)
+		}
+	}
+	if code == sgr(StylePopup) {
+		t.Fatal("selected completion band is not distinguishable from the others")
+	}
+}
+
+func TestCompletionMenuUniformWidth(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	// Some candidates carry leading indentation; none of it should shift the
+	// command name away from the common start column.
+	items := []string{"  w", "\twrite", "wq", "　write-quit"}
+	v := View{
+		Lines: []string{"x"}, LineOffsets: []int{0}, TotalLines: 1,
+		Width: 40, Height: 10, Path: "test.txt", Mode: "COMMAND",
+		Prompt: ":w", Completion: items, CompletionSel: 2,
+	}
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	gw := gutterWidth(v.TotalLines)
+	boxW := v.Width - gw
+	if boxW > 60 {
+		boxW = 60
+	}
+	col := gw // the band starts at the first content column
+	start := v.Height - 2 - len(items)
+	for i, item := range items {
+		row := r.prev[start+i]
+		styl := StylePopup
+		if i == 2 {
+			styl = StyleCompletionSel
+		}
+		name := strings.TrimLeftFunc(item, unicode.IsSpace)
+		if row[col].Rune != ' ' || row[col+1].Rune != rune(name[0]) {
+			t.Errorf("candidate %q: name does not start at column %d", item, col+1)
+		}
+		for x := col; x < col+boxW && x < v.Width; x++ {
+			if row[x].Style != styl {
+				t.Fatalf("candidate %q: cell at column %d has style %v, want %v", item, x, row[x].Style, styl)
+			}
+		}
+		for x := col + StringWidth(" "+name); x < col+boxW && x < v.Width; x++ {
+			if row[x].Rune != ' ' {
+				t.Errorf("candidate %q: padding cell at column %d = %q, want space", item, x, row[x].Rune)
+			}
+		}
+	}
+}
+
+// The popup covers the buffer's first content column. Otherwise a narrow
+// glyph, a wide glyph or no glyph at all in that column shows in front of the
+// band, so the menu appears to start at a different x on each row.
+func TestCompletionMenuHidesBufferColumn(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	// Four candidates, four rows; give each a different first buffer glyph.
+	v := View{
+		Lines: []string{
+			"filler", "filler", "filler", "filler",
+			"ascii start", "漢字 start", "", "z start",
+		},
+		LineOffsets: []int{0, 7, 14, 21, 28, 40, 45, 46}, TotalLines: 8,
+		Width: 80, Height: 10, Path: "test.txt", Mode: "COMMAND",
+		Prompt: ":w", Completion: []string{"w", "write", "wq", "write-quit"},
+		CompletionSel: 1,
+	}
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	gw := gutterWidth(v.TotalLines)
+	items := []string{"w", "write", "wq", "write-quit"}
+	start := v.Height - 2 - len(items)
+	for i := range items {
+		row := r.prev[start+i]
+		styl := StylePopup
+		if i == 1 {
+			styl = StyleCompletionSel
+		}
+		if row[gw].Rune != ' ' || row[gw].Style != styl {
+			t.Errorf("row %d: first content column = %q/%v, want a %v band space",
+				i, row[gw].Rune, row[gw].Style, styl)
+		}
+		if row[gw+1].Rune != rune(items[i][0]) {
+			t.Errorf("row %d: candidate starts at column %d, got %q", i, gw+2, row[gw+1].Rune)
+		}
+	}
+}
+
+// renderedCells returns the first n cells of a row as text. Untouched cells
+// (the gap between the gutter and the text) become spaces.
+func renderedCells(r *Renderer, y, n int) string {
+	var b strings.Builder
+	for x := 0; x < n && x < len(r.prev[y]); x++ {
+		c := r.prev[y][x]
+		if c.Width == 0 {
+			b.WriteByte(' ')
+		} else {
+			b.WriteRune(c.Rune)
+		}
+	}
+	return b.String()
+}
+
+func TestGutterWideLineNumbersDoNotOverlapText(t *testing.T) {
+	const text = "ABCDEFGHIJ"
+	lines := make([]string, 6)
+	offsets := make([]int, 6)
+	for i := range lines {
+		lines[i] = text
+		offsets[i] = i * (len(text) + 1)
+	}
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	v := View{
+		Lines: lines, LineOffsets: offsets, TopLine: 99, TotalLines: 1000,
+		Width: 40, Height: 8, Path: "test.go", Mode: "NORMAL",
+		CurrentLine: 99, SelectionCount: 1,
+		Selections: []Range{{Start: 0, End: 0, Main: true}},
+	}
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	gw := gutterWidth(v.TotalLines)
+	if gw <= 5 {
+		t.Fatalf("gutter width %d is too narrow for three-digit numbers", gw)
+	}
+	// Row 0 is line 100: the number must sit entirely inside the gutter and
+	// the file text must begin at the first content column.
+	row := renderedCells(r, 0, gw+len(text))
+	if want := alignRight("100", gw-2) + "│ " + text; row != want {
+		t.Fatalf("row = %q, want %q (number overlaps the text)", row, want)
+	}
+}
+
+func TestRelativeLineNumbers(t *testing.T) {
+	draw := func(relative bool) []string {
+		lines := []string{"a", "b", "c", "d", "e", "f"}
+		offsets := []int{0, 2, 4, 6, 8, 10}
+		var buf strings.Builder
+		r := NewRenderer(&buf)
+		v := View{
+			Lines: lines, LineOffsets: offsets, TopLine: 0, TotalLines: len(lines),
+			Width: 40, Height: 9, Path: "test.go", Mode: "NORMAL",
+			CurrentLine: 2, RelativeLines: relative, SelectionCount: 1,
+			Selections: []Range{{Start: 4, End: 4, Main: true}},
+		}
+		if err := r.Draw(v); err != nil {
+			t.Fatal(err)
+		}
+		gw := gutterWidth(v.TotalLines)
+		out := make([]string, len(lines))
+		for i := range out {
+			out[i] = renderedCells(r, i, gw-1)
+		}
+		return out
+	}
+
+	wantAbsolute := []string{" 1│", " 2│", " 3│", " 4│", " 5│", " 6│"}
+	if got := draw(false); !reflect.DeepEqual(got, wantAbsolute) {
+		t.Fatalf("absolute gutter = %q, want %q", got, wantAbsolute)
+	}
+	// Distances from line 3; the cursor line keeps its absolute number.
+	wantRelative := []string{" 2│", " 1│", " 3│", " 1│", " 2│", " 3│"}
+	if got := draw(true); !reflect.DeepEqual(got, wantRelative) {
+		t.Fatalf("relative gutter = %q, want %q", got, wantRelative)
 	}
 }
 

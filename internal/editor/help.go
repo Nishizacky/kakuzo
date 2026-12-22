@@ -8,11 +8,13 @@ import (
 var helpLines = []string{
 	"  kz — selection-first editor (Helix-inspired, pure Go, built-in LSP)",
 	"",
-	"  MOTIONS (extend in visual mode)         SELECTIONS",
-	"    [n]h[l][j][k]      plain move in normal   ;      collapse to cursors",
-	"    w b e  W B E       word / WORD          Alt-;  flip direction",
+	"  MOTIONS (goto: move in normal, extend in v) SELECTIONS",
+	"    [n]h j k l, arrows  char / line         ;      collapse to cursors",
+	"    w b e  W B E       word / WORD (always extends) Alt-; flip direction",
 	"    0 $ / Home End     line start/end       x / X  select line(s)",
-	"    gg  G              file start/end       %      select whole file",
+	"    insert: arrows/Home/End/PgUp/PgDn move the caret, stay in insert",
+	"    insert: Ctrl-a/e line start/end, Ctrl-Home/End file start/end",
+	"    gg / ge G          file start / end     %      select whole file",
 	"    H  L               screen top/bottom    gs     split into chars",
 	"    f t F T <char>     find char            gC     copy to next match",
 	"                                            *      select all matches",
@@ -76,7 +78,40 @@ var helpLines = []string{
 	"  CONFIG  ~/.config/kz/config.toml  (e.g. [keys.insert] jk = \"normal\")",
 	"    [whitespace] tab/space/eol glyphs, trailing = only trailing spaces",
 	"",
+	"  Scroll: j/k or arrows, PgUp/PgDn (page), gg/G (top/bottom).",
 	"  Press ?, q, Enter or Esc to close this help.",
+}
+
+// openHelp enters help mode from the top every time it is invoked.
+func (e *Editor) openHelp() {
+	e.mode = ModeHelp
+	e.helpTop = 0
+	e.pending = ""
+	e.clearCount()
+}
+
+// helpClamp bounds a help scroll offset so the viewport always stays inside
+// the available help lines, even when the terminal is taller than the help.
+func helpClamp(top, contentH int) int {
+	if contentH < 1 {
+		contentH = 1
+	}
+	max := len(helpLines) - contentH
+	if max < 0 {
+		max = 0
+	}
+	if top < 0 {
+		return 0
+	}
+	if top > max {
+		return max
+	}
+	return top
+}
+
+// helpScroll moves the help viewport by delta lines.
+func (e *Editor) helpScroll(delta int) {
+	e.helpTop = helpClamp(e.helpTop+delta, visibleHeight(e.size))
 }
 
 func (e *Editor) helpView(size term.Size) ui.View {
@@ -84,22 +119,21 @@ func (e *Editor) helpView(size term.Size) ui.View {
 	if contentH < 1 {
 		contentH = 1
 	}
+	top := helpClamp(e.helpTop, contentH)
 	lines := make([]string, 0, contentH)
-	for i := 0; i < contentH; i++ {
-		if i < len(helpLines) {
-			lines = append(lines, helpLines[i])
-		}
+	for i := top; i < top+contentH && i < len(helpLines); i++ {
+		lines = append(lines, helpLines[i])
 	}
 	return ui.View{
 		Lines:       lines,
-		TopLine:     0,
+		TopLine:     top,
 		TotalLines:  len(helpLines),
 		Width:       size.Cols,
 		Height:      size.Rows,
 		Path:        "kz help",
 		Mode:        "HELP",
-		Message:     "? q Enter Esc: close help",
-		CurrentLine: 0,
+		Message:     "j/k arrows PgUp/PgDn scroll, gg/G top/bottom, q Enter Esc close",
+		CurrentLine: top,
 		CurrentCol:  0,
 	}
 }

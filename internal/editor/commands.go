@@ -697,7 +697,7 @@ func (e *Editor) executeCommand(line string) {
 	case "pipe-to":
 		e.filterSelections(strings.TrimSpace(arg), true)
 	case "help", "h":
-		e.mode = ModeHelp
+		e.openHelp()
 	default:
 		e.setError("unknown command: " + cmd)
 	}

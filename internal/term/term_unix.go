@@ -55,8 +55,3 @@ func termSize(fd uintptr) (Size, error) {
 	}
 	return Size{Cols: int(ws.Col), Rows: int(ws.Row)}, nil
 }
-
-func isTimeout(err error) bool {
-	var ne interface{ Timeout() bool }
-	return errors.As(err, &ne) && ne.Timeout()
-}

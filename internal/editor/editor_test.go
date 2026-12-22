@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"kakuzo/internal/term"
+	"kakuzo/internal/ui"
 )
 
 // press feeds a single ASCII character as a key event.
@@ -23,6 +24,23 @@ func typeKeys(e *Editor, s string) {
 func esc(e *Editor)    { e.HandleKey(term.Key{Type: term.KeyEsc}) }
 func enter(e *Editor)  { e.HandleKey(term.Key{Type: term.KeyEnter}) }
 func backsp(e *Editor) { e.HandleKey(term.Key{Type: term.KeyBackspace}) }
+
+func TestViewCursorStyleFollowsMode(t *testing.T) {
+	e := NewBuffer("hello")
+	size := term.Size{Cols: 40, Rows: 10}
+	if got := e.View(size).Cursor; got != ui.CursorBlock {
+		t.Fatalf("normal cursor = %d, want block", got)
+	}
+	press(e, 'v')
+	if got := e.View(size).Cursor; got != ui.CursorSelect {
+		t.Fatalf("visual cursor = %d, want select", got)
+	}
+	esc(e)
+	press(e, 'i')
+	if got := e.View(size).Cursor; got != ui.CursorBar {
+		t.Fatalf("insert cursor = %d, want bar", got)
+	}
+}
 
 func TestSelectionFirstDelete(t *testing.T) {
 	e := NewBuffer("hello world")
