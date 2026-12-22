@@ -1,0 +1,12 @@
+# Build artifacts
+/kz
+/dist/
+
+# Local research / planning notes (not part of the distribution)
+/plan.md
+/tutor.md
+
+# Editor / OS files
+.DS_Store
+*.swp
+*.tmp

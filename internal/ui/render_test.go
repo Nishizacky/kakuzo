@@ -1,0 +1,63 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRuneWidth(t *testing.T) {
+	cases := []struct {
+		r    rune
+		want int
+	}{
+		{'a', 1}, {'中', 2}, {'😀', 2}, {'\u0301', 0}, {'\t', 0}, {'\u200d', 0},
+	}
+	for _, tc := range cases {
+		if got := RuneWidth(tc.r); got != tc.want {
+			t.Errorf("RuneWidth(%q) = %d, want %d", tc.r, got, tc.want)
+		}
+	}
+	if got := StringWidth("a中b"); got != 4 {
+		t.Fatalf("StringWidth = %d", got)
+	}
+}
+
+func TestRenderAndDiff(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	v := View{
+		Lines:          []string{"hello 世界", "second"},
+		LineOffsets:    []int{0, 13},
+		TopLine:        0,
+		TotalLines:     2,
+		Width:          40,
+		Height:         6,
+		Selections:     []Range{{Start: 0, End: 5, Main: true}},
+		Path:           "test.go",
+		Mode:           "NORMAL",
+		CurrentLine:    0,
+		CurrentCol:     0,
+		SelectionCount: 1,
+	}
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	first := buf.String()
+	if !strings.Contains(first, "hello") || !strings.Contains(first, "NORMAL") {
+		t.Fatalf("missing content in frame: %q", first)
+	}
+	buf.Reset()
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("unchanged frame emitted %d bytes", buf.Len())
+	}
+	v.Lines[1] = "changed"
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "changed") || strings.Contains(buf.String(), "hello") {
+		t.Fatalf("diff emitted unexpected content: %q", buf.String())
+	}
+}
