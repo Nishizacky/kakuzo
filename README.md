@@ -14,7 +14,9 @@ kz [options] [file]
 Vim composes `operator + motion`. `kz` (like Kakoune and Helix) keeps a **set of
 selections** as its primary state:
 
-- Motions **extend** the selection instead of moving an isolated cursor.
+- Motions **extend** the selection instead of moving an isolated cursor. In
+  normal mode `h` / `j` / `k` / `l` (and the arrow keys) are plain cursor
+  movement; in visual mode they extend the selection.
 - Editing commands (`d`, `c`, `y`, `p`, `r`, ...) act on **all selections at
   once**.
 - `;` collapses selections to cursors; `Alt-;` flips their direction.
@@ -78,7 +80,7 @@ for a backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
 
 | Keys | Action |
 | --- | --- |
-| `h j k l`, arrows | extend selection by character/line (keeps desired column) |
+| `h j k l`, arrows | plain cursor movement in normal mode; extend selection in visual mode (keeps desired column) |
 | `[n]<motion>` | repeat a motion `n` times (`2w`, `3e`, `2b`, `12j`, `5l`, `2x`) |
 | `w b e`, `W B E` | next/previous word start, word end, and WORD equivalents |
 | `0 $`, `Home End` | line start / line end |

@@ -414,6 +414,17 @@ func (e *Editor) repeatMotion(m selection.Motion, n int, syncCol bool) {
 	}
 }
 
+// moveCursor is hjkl/arrow navigation: in normal mode it moves the cursor
+// without leaving an underlined selection, so it looks and behaves like plain
+// movement. Visual mode keeps the selection-first behaviour (the motion
+// extends the selection).
+func (e *Editor) moveCursor(m selection.Motion, n int, syncCol bool) {
+	e.repeatMotion(m, n, syncCol)
+	if e.mode == ModeNormal {
+		e.sels = e.sels.Collapse()
+	}
+}
+
 func (e *Editor) normalKeyRaw(k term.Key) {
 	if e.pending != "" {
 		e.chordKey(k)
@@ -436,13 +447,13 @@ func (e *Editor) normalKeyRaw(k term.Key) {
 	if k.Type == term.KeyRune && k.Mod == term.ModNone {
 		switch k.Rune {
 		case 'h':
-			e.repeatMotion(selection.CharLeft, n, true)
+			e.moveCursor(selection.CharLeft, n, true)
 		case 'l':
-			e.repeatMotion(selection.CharRight, n, true)
+			e.moveCursor(selection.CharRight, n, true)
 		case 'k':
-			e.repeatMotion(selection.LineUp(e.desiredCol), n, false)
+			e.moveCursor(selection.LineUp(e.desiredCol), n, false)
 		case 'j':
-			e.repeatMotion(selection.LineDown(e.desiredCol), n, false)
+			e.moveCursor(selection.LineDown(e.desiredCol), n, false)
 		case 'w':
 			e.repeatMotion(selection.NextWord(false), n, true)
 		case 'W':
@@ -582,13 +593,13 @@ func (e *Editor) normalKeyRaw(k term.Key) {
 	}
 	switch k.Type {
 	case term.KeyLeft:
-		e.repeatMotion(selection.CharLeft, n, true)
+		e.moveCursor(selection.CharLeft, n, true)
 	case term.KeyRight:
-		e.repeatMotion(selection.CharRight, n, true)
+		e.moveCursor(selection.CharRight, n, true)
 	case term.KeyUp:
-		e.repeatMotion(selection.LineUp(e.desiredCol), n, false)
+		e.moveCursor(selection.LineUp(e.desiredCol), n, false)
 	case term.KeyDown:
-		e.repeatMotion(selection.LineDown(e.desiredCol), n, false)
+		e.moveCursor(selection.LineDown(e.desiredCol), n, false)
 	case term.KeyHome:
 		e.extend(selection.LineStart, true)
 	case term.KeyEnd:

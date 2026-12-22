@@ -8,8 +8,8 @@ import (
 var helpLines = []string{
 	"  kz — selection-first editor (Helix-inspired, pure Go, built-in LSP)",
 	"",
-	"  MOTIONS (extend the selection)          SELECTIONS",
-	"    [n]h[l][j][k]      repeat motion n      ;      collapse to cursors",
+	"  MOTIONS (extend in visual mode)         SELECTIONS",
+	"    [n]h[l][j][k]      plain move in normal   ;      collapse to cursors",
 	"    w b e  W B E       word / WORD          Alt-;  flip direction",
 	"    0 $ / Home End     line start/end       x / X  select line(s)",
 	"    gg  G              file start/end       %      select whole file",

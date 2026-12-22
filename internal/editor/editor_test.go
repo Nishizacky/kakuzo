@@ -26,7 +26,7 @@ func backsp(e *Editor) { e.HandleKey(term.Key{Type: term.KeyBackspace}) }
 
 func TestSelectionFirstDelete(t *testing.T) {
 	e := NewBuffer("hello world")
-	typeKeys(e, "lll")
+	typeKeys(e, "vlll") // visual mode extends; normal hjkl is plain movement
 	if got := e.Buffer().Slice(e.Selections().Main().Start(), e.Selections().Main().End()); got != "hel" {
 		t.Fatalf("selection = %q", got)
 	}
@@ -36,9 +36,34 @@ func TestSelectionFirstDelete(t *testing.T) {
 	}
 }
 
+func TestNormalHJKLIsPlainMovement(t *testing.T) {
+	e := NewBuffer("hello\nworld")
+	typeKeys(e, "ll")
+	if s := e.Selections().Main(); !s.Empty() || s.Head != 2 {
+		t.Fatalf("after ll: selection = %#v, want collapsed cursor at 2", s)
+	}
+	typeKeys(e, "j")
+	if s := e.Selections().Main(); !s.Empty() {
+		t.Fatalf("after j: selection = %#v, want collapsed cursor", s)
+	} else if line, col := e.Buffer().LineCol(s.Head); line != 1 || col != 2 {
+		t.Fatalf("after j: line/col = %d/%d, want 1/2", line, col)
+	}
+	e.HandleKey(term.Key{Type: term.KeyRight})
+	if s := e.Selections().Main(); !s.Empty() || s.Head != 9 {
+		t.Fatalf("after Right: selection = %#v, want collapsed cursor at 9", s)
+	}
+
+	// Visual mode still extends selections with the same keys.
+	press(e, 'v')
+	typeKeys(e, "ll")
+	if s := e.Selections().Main(); s.Empty() {
+		t.Fatal("visual mode hjkl did not extend the selection")
+	}
+}
+
 func TestInsertAndChange(t *testing.T) {
 	e := NewBuffer("hello world")
-	typeKeys(e, "lllc")
+	typeKeys(e, "vlllc")
 	if e.Mode() != ModeInsert {
 		t.Fatalf("mode = %v", e.Mode())
 	}
@@ -426,7 +451,7 @@ func TestKeyConflictMigration(t *testing.T) {
 	}
 	esc(e)
 	// gs keeps the old split behavior (now behind the g prefix).
-	typeKeys(e, "lllgs")
+	typeKeys(e, "vlllgs")
 	if e.Selections().Len() != 3 {
 		t.Fatalf("gs selections = %d", e.Selections().Len())
 	}
