@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	stdInputHandle  = ^uintptr(10) // -11
-	stdOutputHandle = ^uintptr(11) // -12
+	stdInputHandle  = ^uintptr(9)  // -10 (STD_INPUT_HANDLE)
+	stdOutputHandle = ^uintptr(10) // -11 (STD_OUTPUT_HANDLE)
 
 	enableProcessedInput       = 0x0001
 	enableLineInput            = 0x0002

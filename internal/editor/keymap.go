@@ -3,10 +3,41 @@ package editor
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"kakuzo/internal/buffer"
 	"kakuzo/internal/selection"
 	"kakuzo/internal/term"
 )
+
+// dispatchModeKey routes a key to the handler for its mode.
+func (e *Editor) dispatchModeKey(mode Mode, k term.Key) {
+	switch mode {
+	case ModeHelp:
+		e.helpKeyRaw(k)
+	case ModeCommand, ModeSearch:
+		e.promptKeyRaw(k)
+	case ModeInsert:
+		e.insertKeyRaw(k)
+	case ModeVisual:
+		e.visualKeyRaw(k)
+	case ModeMatch:
+		e.matchKeyRaw(k)
+	case ModeView:
+		e.viewKeyRaw(k)
+	default:
+		e.normalKeyRaw(k)
+	}
+}
+
+// trimLastRune removes the final rune from s.
+func trimLastRune(s string) string {
+	if s == "" {
+		return ""
+	}
+	_, sz := utf8.DecodeLastRuneInString(s)
+	return s[:len(s)-sz]
+}
 
 // HandleKey dispatches one decoded key according to the current mode.
 func (e *Editor) HandleKey(k term.Key) {
@@ -58,6 +89,8 @@ func (e *Editor) HandleKey(k term.Key) {
 	}
 	before := e.mode
 	e.mutated = false
+	e.lastCount = 0 // counts are consumed per key press
+	defer func() { e.lastCount = 0 }()
 	defer func() {
 		if before == ModeVisual && e.mode == ModeVisual && e.mutated {
 			e.mode = ModeNormal
@@ -159,7 +192,27 @@ func (e *Editor) HandleKey(k term.Key) {
 			}
 		case '|':
 			if e.mode == ModeNormal || e.mode == ModeVisual {
-				e.startPrompt('|')
+				e.startPrompt('T')
+				return
+			}
+		case 'x':
+			if e.mode == ModeNormal || e.mode == ModeVisual {
+				e.shrinkLineBounds()
+				return
+			}
+		case 'J':
+			if e.mode == ModeNormal || e.mode == ModeVisual {
+				e.joinSelectionsSpace()
+				return
+			}
+		case 'K':
+			if e.mode == ModeNormal || e.mode == ModeVisual {
+				e.removeSelectionsPrompt()
+				return
+			}
+		case '*':
+			if e.mode == ModeNormal || e.mode == ModeVisual {
+				e.selectSearchWord()
 				return
 			}
 		}
@@ -171,6 +224,18 @@ func (e *Editor) HandleKey(k term.Key) {
 	// be remapped to save.
 	if k.Mod == term.ModCtrl && (e.mode == ModeNormal || e.mode == ModeVisual) {
 		switch {
+		case k.IsCtrl('b'):
+			e.pageUp()
+			return
+		case k.IsCtrl('f'):
+			e.pageDown()
+			return
+		case k.IsCtrl('u'):
+			e.scrollPage(-1)
+			return
+		case k.IsCtrl('d'):
+			e.scrollPage(1)
+			return
 		case k.IsCtrl('a'):
 			e.adjustNumbers(1)
 			return
@@ -192,20 +257,7 @@ func (e *Editor) HandleKey(k term.Key) {
 			return
 		}
 	}
-	switch e.mode {
-	case ModeHelp:
-		e.helpKeyRaw(k)
-	case ModeCommand, ModeSearch:
-		e.promptKeyRaw(k)
-	case ModeInsert:
-		e.insertKeyRaw(k)
-	case ModeVisual:
-		e.visualKeyRaw(k)
-	case ModeMatch:
-		e.matchKeyRaw(k)
-	default:
-		e.normalKeyRaw(k)
-	}
+	e.dispatchModeKey(e.mode, k)
 	if e.mode != before {
 		e.bindPending = nil
 		e.clearCount()
@@ -246,6 +298,43 @@ func (e *Editor) visualKeyRaw(k term.Key) {
 	e.normalKeyRaw(k)
 }
 
+func (e *Editor) viewKeyRaw(k term.Key) {
+	if k.Type == term.KeyEsc || (!e.viewSticky && k.Type == term.KeyRune && k.Mod == term.ModNone && k.Rune == 'z') {
+		e.viewSticky = false
+		e.mode = ModeNormal
+		return
+	}
+	sticky := e.viewSticky
+	switch {
+	case k.Type == term.KeyRune && k.Mod == term.ModNone:
+		switch k.Rune {
+		case 'z', 'c':
+			e.alignViewCenter()
+		case 't':
+			e.alignViewTop()
+		case 'b':
+			e.alignViewBottom()
+		case 'm':
+			e.alignViewMiddle()
+		case 'j':
+			e.scrollPage(1)
+		case 'k':
+			e.scrollPage(-1)
+		}
+	case k.Type == term.KeyDown:
+		e.scrollPage(1)
+	case k.Type == term.KeyUp:
+		e.scrollPage(-1)
+	case k.Type == term.KeyPgDn:
+		e.pageDown()
+	case k.Type == term.KeyPgUp:
+		e.pageUp()
+	}
+	if !sticky {
+		e.mode = ModeNormal
+	}
+}
+
 func (e *Editor) matchKeyRaw(k term.Key) {
 	if k.Type == term.KeyEsc {
 		e.mode = ModeNormal
@@ -282,9 +371,6 @@ func (e *Editor) helpKeyRaw(k term.Key) {
 		return
 	}
 	page := visibleHeight(e.size)
-	if page < 1 {
-		page = 1
-	}
 	switch {
 	case k.IsRune('j'), k.Type == term.KeyDown:
 		e.helpScroll(1)
@@ -315,6 +401,9 @@ func (e *Editor) promptKeyRaw(k term.Key) {
 		return
 	case term.KeyEnter:
 		line := e.cmdline
+		if line != "" {
+			e.pushHistory(e.cmdKind, line)
+		}
 		e.cmdline = ""
 		e.cmdCandidates = nil
 		e.cmdCandSel = 0
@@ -323,8 +412,14 @@ func (e *Editor) promptKeyRaw(k term.Key) {
 			e.executeCommand(line)
 		case '!':
 			e.insertCommandOutput(line, true)
+		case 'A':
+			e.insertCommandOutput(line, false)
 		case '|':
 			e.filterSelections(line, false)
+		case 'T':
+			e.filterSelections(line, true)
+		case 'K':
+			e.keepShellSelections(line)
 		case 's':
 			e.executeSelectRegex(line)
 		case 'r':
@@ -334,11 +429,58 @@ func (e *Editor) promptKeyRaw(k term.Key) {
 		}
 		return
 	case term.KeyBackspace:
-		if len(e.cmdline) > 0 {
-			runes := []rune(e.cmdline)
-			e.cmdline = string(runes[:len(runes)-1])
-		}
+		e.cmdline = trimLastRune(e.cmdline)
 		e.updateCommandCandidates()
+		return
+	case term.KeyLeft:
+		return
+	case term.KeyHome:
+		return
+	case term.KeyEnd:
+		return
+	case term.KeyRune:
+		if k.Mod == term.ModAlt {
+			switch k.Rune {
+			case 'b':
+				e.cmdline = e.deleteWordBefore()
+				e.updateCommandCandidates()
+			case 'f':
+				e.cmdline = e.deleteWordAfter(e.cmdline)
+				e.updateCommandCandidates()
+			case 'd':
+				e.cmdline = e.deleteWordAfter(e.cmdline)
+				e.updateCommandCandidates()
+			}
+			return
+		}
+		if k.Mod == term.ModCtrl {
+			switch k.Rune {
+			case 'w', 'h':
+				e.cmdline = e.deleteWordBefore()
+				e.updateCommandCandidates()
+			case 'u':
+				e.cmdline = e.trimAfterLastSpace(e.cmdline)
+				e.updateCommandCandidates()
+			case 'k':
+				e.cmdline = e.trimAtFirstSpace(e.cmdline)
+				e.updateCommandCandidates()
+			case 'p':
+				e.historyPrev()
+			case 'n':
+				e.historyNext()
+			case 'c':
+				e.mode = ModeNormal
+				e.cmdline = ""
+				e.cmdCandidates = nil
+				e.cmdCandSel = 0
+				e.pending = ""
+			}
+			return
+		}
+		if k.Mod == term.ModNone {
+			e.cmdline += string(k.Rune)
+			e.updateCommandCandidates()
+		}
 		return
 	case term.KeyTab:
 		if e.cmdKind == ':' && len(e.cmdCandidates) > 0 {
@@ -352,20 +494,23 @@ func (e *Editor) promptKeyRaw(k term.Key) {
 		}
 		return
 	case term.KeyUp:
-		if e.cmdKind == ':' && e.cmdCandSel > 0 {
-			e.cmdCandSel--
+		if e.cmdKind == ':' && len(e.cmdCandidates) > 0 {
+			if e.cmdCandSel > 0 {
+				e.cmdCandSel--
+			}
+			return
 		}
+		e.historyPrev()
 		return
 	case term.KeyDown:
-		if e.cmdKind == ':' && e.cmdCandSel+1 < len(e.cmdCandidates) {
-			e.cmdCandSel++
+		if e.cmdKind == ':' && len(e.cmdCandidates) > 0 {
+			if e.cmdCandSel+1 < len(e.cmdCandidates) {
+				e.cmdCandSel++
+			}
+			return
 		}
+		e.historyNext()
 		return
-	case term.KeyRune:
-		if k.Mod == term.ModNone {
-			e.cmdline += string(k.Rune)
-			e.updateCommandCandidates()
-		}
 	}
 }
 
@@ -379,6 +524,52 @@ func (e *Editor) updateCommandCandidates() {
 }
 
 func (e *Editor) insertKeyRaw(k term.Key) {
+	if e.pending == "ir" {
+		e.pending = ""
+		if k.Type == term.KeyRune && k.Mod == term.ModNone {
+			e.insertRegisterValue(k.Rune)
+		}
+		return
+	}
+	if k.Mod == term.ModCtrl && k.Type == term.KeyRune {
+		switch k.Rune {
+		case 'x':
+			e.requestCompletion()
+			return
+		case 'r':
+			e.pending = "ir"
+			return
+		case 'w', 'h':
+			e.deleteWordBackward()
+			return
+		case 'u':
+			e.killToLineStart()
+			return
+		case 'k':
+			e.killToLineEnd()
+			return
+		case 'd':
+			e.deleteCharForward()
+			return
+		case 'j':
+			e.insertText("\n")
+			e.typedBuf += "\n"
+			return
+		case 's':
+			e.commitUndoCheckpoint()
+			return
+		}
+	}
+	if k.Mod == term.ModAlt && k.Type == term.KeyRune {
+		switch k.Rune {
+		case 'd':
+			e.deleteWordForward()
+			return
+		case 'b':
+			e.deleteWordBackward()
+			return
+		}
+	}
 	switch k.Type {
 	case term.KeyEsc:
 		e.exitInsert()
@@ -398,11 +589,19 @@ func (e *Editor) insertKeyRaw(k term.Key) {
 		e.insertText("\t")
 		return
 	case term.KeyBackspace:
+		if k.Mod == term.ModCtrl || k.Mod == term.ModAlt {
+			e.deleteWordBackward()
+			return
+		}
 		e.completions = nil
 		e.backspace()
 		e.typedBuf = ""
 		return
 	case term.KeyDelete:
+		if k.Mod != term.ModNone {
+			e.deleteWordForward()
+			return
+		}
 		e.deleteCharForward()
 		return
 	case term.KeyLeft:
@@ -565,169 +764,48 @@ func (e *Editor) normalKeyRaw(k term.Key) {
 			return
 		}
 	}
-	n := e.count()
-	e.clearCount()
+	e.takeCount()
 	if k.Type == term.KeyRune && k.Mod == term.ModNone {
+		if name, ok := defaultKeyActions[k.Rune]; ok {
+			e.runAction(name)
+			return
+		}
 		switch k.Rune {
-		case 'h':
-			e.applyMotion(selection.CharLeft, n, true)
-		case 'l':
-			e.applyMotion(selection.CharRight, n, true)
-		case 'k':
-			e.applyMotion(selection.LineUp(e.desiredCol), n, false)
-		case 'j':
-			e.applyMotion(selection.LineDown(e.desiredCol), n, false)
-		case 'w':
-			e.repeatMotion(selection.NextWord(false), n, true)
-		case 'W':
-			e.repeatMotion(selection.NextWord(true), n, true)
-		case 'b':
-			e.repeatMotion(selection.PrevWord(false), n, true)
-		case 'B':
-			e.repeatMotion(selection.PrevWord(true), n, true)
-		case 'e':
-			e.repeatMotion(selection.EndWord(false), n, true)
-		case 'E':
-			e.repeatMotion(selection.EndWord(true), n, true)
-		case '0':
-			e.applyMotion(selection.LineStart, 1, true)
-		case '$':
-			e.applyMotion(selection.LineEnd, 1, true)
-		case 'G':
-			e.pushJump(e.sels.Main().Head)
-			e.applyMotion(selection.FileEnd, 1, true)
-		case 'H':
-			e.applyMotion(selection.ScreenTop(e.scroll), 1, true)
-		case 'L':
-			e.applyMotion(selection.ScreenBottom(e.scroll+visibleHeight(e.size)), 1, true)
-		case 'x':
-			e.selectLines(false, n)
-		case 'X':
-			e.selectLines(true, n)
-		case '%':
-			e.sels = selection.SelectAll(e.buf)
-			e.syncDesiredCol()
-		case ';':
-			e.sels = e.sels.Collapse()
-			e.syncDesiredCol()
-			e.completions = nil
-		case '*':
-			e.selectMatchesAndSearch()
-		case 'n':
-			if e.mode == ModeVisual {
-				e.findNextAdd(1)
-			} else {
-				e.findNext(1)
-			}
-		case 'N':
-			if e.mode == ModeVisual {
-				e.findNextAdd(-1)
-			} else {
-				e.findNext(-1)
-			}
-		case 'd':
-			e.deleteSelections()
-		case 'c':
-			e.changeSelections()
-		case 'y':
-			e.yankSelections()
-		case 'p':
-			e.pasteSelections(true)
-		case 'P':
-			e.pasteSelections(false)
-		case 's':
-			e.startRegexPrompt(false)
-		case 'S':
-			e.startRegexPrompt(true)
-		case '&':
-			e.alignSelections()
-		case 'C':
-			e.copyToSuitableLine(1, n)
-		case ',':
-			e.removeMainSelection()
-		case ')':
-			e.rotateMainSelection(1)
-		case '(':
-			e.rotateMainSelection(-1)
-		case '~':
-			e.convertSelectionCase(toggleRuneCase)
-		case '`':
-			e.convertSelectionCase(unicode.ToLower)
-		case 'R':
-			e.replaceWithYank()
-		case 'J':
-			e.joinLines()
-		case '>':
-			e.indentLines(false)
-		case '<':
-			e.indentLines(true)
-		case 'Q':
-			e.toggleMacro()
-		case 'q':
-			e.playMacro()
-		case '!':
-			e.startPrompt('!')
-		case '|':
-			e.startPrompt('|')
-		case 'g', ' ':
+		case 'g', ' ', '"', 'f', 't', 'F', 'T', 'r', '[', ']':
 			e.pending = string(k.Rune)
 		case 'v':
-			e.mode = ModeVisual
-			e.pending = ""
+			e.setMode(ModeVisual)
 		case 'm':
-			e.mode = ModeMatch
-			e.pending = ""
-		case 'f', 't', 'F', 'T', 'r':
-			e.pending = string(k.Rune)
-		case 'i':
-			e.insertAtSelections(false)
-		case 'a':
-			e.insertAtSelections(true)
-		case 'I':
-			e.insertLineStart()
-		case 'A':
-			e.sels = e.sels.Map(func(s selection.Selection) selection.Selection {
-				line, _ := e.buf.LineCol(s.Head)
-				pos := e.buf.LineEnd(line)
-				return selection.Selection{Anchor: pos, Head: pos}
-			})
-			e.syncDesiredCol()
-			e.mode = ModeInsert
-		case 'o':
-			e.openLine(true)
-		case 'O':
-			e.openLine(false)
-		case 'u':
-			e.undo()
-		case 'U':
-			e.redo()
-		case '.':
-			e.repeatLastEdit()
-		case '"':
-			e.pending = string(k.Rune)
-		case ':':
-			e.startPrompt(':')
-		case '/':
-			e.startPrompt('/')
-		case '?':
-			e.startPrompt('?')
+			e.setMode(ModeMatch)
+		case 'z':
+			e.viewSticky = false
+			e.mode = ModeView
+		case 'Z':
+			e.viewSticky = true
+			e.mode = ModeView
 		}
+		e.clearCount() // chords and mode switches do not carry a count
 		return
 	}
 	switch k.Type {
 	case term.KeyLeft:
-		e.applyMotion(selection.CharLeft, n, true)
+		e.applyMotion(selection.CharLeft, e.countArg(), true)
 	case term.KeyRight:
-		e.applyMotion(selection.CharRight, n, true)
+		e.applyMotion(selection.CharRight, e.countArg(), true)
 	case term.KeyUp:
-		e.applyMotion(selection.LineUp(e.desiredCol), n, false)
+		e.applyMotion(selection.LineUp(e.desiredCol), e.countArg(), false)
 	case term.KeyDown:
-		e.applyMotion(selection.LineDown(e.desiredCol), n, false)
+		e.applyMotion(selection.LineDown(e.desiredCol), e.countArg(), false)
 	case term.KeyHome:
-		e.applyMotion(selection.LineStart, 1, true)
+		e.applyMotion(selection.LineStart, e.countArg(), true)
 	case term.KeyEnd:
-		e.applyMotion(selection.LineEnd, 1, true)
+		e.applyMotion(selection.LineEnd, e.countArg(), true)
+	case term.KeyPgUp:
+		e.scrollPage(-1)
+	case term.KeyPgDn:
+		e.scrollPage(1)
 	case term.KeyEsc:
+		e.clearCount()
 		if e.pending != "" {
 			e.pending = ""
 		} else {
@@ -762,16 +840,11 @@ func (e *Editor) chordKey(k term.Key) {
 	}
 	switch prefix {
 	case " ":
-		switch r {
-		case 'y':
-			e.copyYanksToClipboard()
-		case 'p':
-			e.pasteFromClipboard()
-		case 'f':
-			e.startPicker()
-		default:
-			e.setError("unknown Space command: " + string(r))
-		}
+		e.spaceKey(r)
+	case "[":
+		e.unimpairedKey(r, -1)
+	case "]":
+		e.unimpairedKey(r, 1)
 	case "\"":
 		e.register = r
 		e.setMessage("register " + string(r))
@@ -795,6 +868,20 @@ func (e *Editor) chordKey(k term.Key) {
 			e.splitSelections()
 		case 'C':
 			e.copyToNextMatch()
+		case 't':
+			e.applyMotion(selection.ScreenTop(e.scroll), 1, true)
+		case 'c':
+			e.gotoWindowCenter()
+		case 'b':
+			e.applyMotion(selection.ScreenBottom(e.scroll+visibleHeight(e.size)), 1, true)
+		case 'y':
+			e.requestLocationKind("type-definition")
+		case 'i':
+			e.requestLocationKind("implementation")
+		case 'n':
+			e.switchBuffer(1)
+		case 'p':
+			e.switchBuffer(-1)
 		default:
 			e.setError("unknown g command: g" + string(r))
 		}
@@ -819,7 +906,26 @@ func (e *Editor) chordKey(k term.Key) {
 		e.mode = ModeNormal
 	case "mr":
 		e.pending = "mr" + string(r)
+	case "ir":
+		e.insertRegisterValue(r)
 	}
+}
+
+// insertRegisterValue inserts the contents of register r at each selection's
+// start (Helix `insert_register`).
+func (e *Editor) insertRegisterValue(r rune) {
+	vals := e.registerValues(r)
+	if len(vals) == 0 {
+		e.setError("nothing in register " + string(r))
+		return
+	}
+	text := vals[0]
+	edits := make([]buffer.Edit, 0, e.sels.Len())
+	for _, s := range e.sels.All() {
+		edits = append(edits, buffer.Edit{Start: s.Start(), End: s.Start(), Text: text})
+	}
+	e.applyEdits(edits, false)
+	e.setMessage("inserted register " + string(r))
 }
 
 // insertLineStart places cursors at the first non-whitespace rune of each
@@ -827,15 +933,19 @@ func (e *Editor) chordKey(k term.Key) {
 func (e *Editor) insertLineStart() {
 	e.sels = e.sels.Map(func(s selection.Selection) selection.Selection {
 		line, _ := e.buf.LineCol(s.Head)
-		pos := e.buf.LineStart(line)
-		end := e.buf.LineEnd(line)
-		for pos < end {
-			r, sz := e.buf.RuneAt(pos)
-			if !unicode.IsSpace(r) {
-				break
-			}
-			pos += sz
-		}
+		pos := lineIndentEnd(e.buf, line)
+		return selection.Selection{Anchor: pos, Head: pos}
+	})
+	e.syncDesiredCol()
+	e.mode = ModeInsert
+	e.completions = nil
+}
+
+// insertLineEnd places cursors at the end of each selection's line.
+func (e *Editor) insertLineEnd() {
+	e.sels = e.sels.Map(func(s selection.Selection) selection.Selection {
+		line, _ := e.buf.LineCol(s.Head)
+		pos := e.buf.LineEnd(line)
 		return selection.Selection{Anchor: pos, Head: pos}
 	})
 	e.syncDesiredCol()

@@ -146,3 +146,17 @@ func ScreenBottom(bottomLine int) Motion {
 		return s
 	}
 }
+
+// ScreenCenter moves the head to the centre screen line at desiredCol.
+func ScreenCenter(centerLine, desiredCol int) Motion {
+	return func(b *buffer.Buffer, s Selection) Selection {
+		if centerLine < 0 {
+			centerLine = 0
+		}
+		if centerLine >= b.LineCount() {
+			centerLine = b.LineCount() - 1
+		}
+		s.Head = b.Pos(centerLine, desiredCol)
+		return s
+	}
+}

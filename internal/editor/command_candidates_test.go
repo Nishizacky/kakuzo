@@ -37,7 +37,8 @@ func TestCommandCandidateMenu(t *testing.T) {
 
 	// Typing filters candidates to names starting with the typed prefix.
 	typeKeys(e, "w")
-	want := []string{"w", "write", "wq", "write-quit"}
+	want := []string{"w", "write", "wq", "write-quit", "workspace-symbol",
+		"word-next", "word-prev", "workspace_symbol_picker", "workspace_diagnostics_picker"}
 	if got := cmdView(e).Completion; !reflect.DeepEqual(got, want) {
 		t.Fatalf("candidates for 'w' = %v, want %v", got, want)
 	}

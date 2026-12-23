@@ -1,11 +1,14 @@
 package editor
 
 import (
+	"fmt"
+	"sort"
+
 	"kakuzo/internal/term"
 	"kakuzo/internal/ui"
 )
 
-var helpLines = []string{
+var helpLinesBase = []string{
 	"  kz — selection-first editor (Helix-inspired, pure Go, built-in LSP)",
 	"",
 	"  MOTIONS (goto: move in normal, extend in v) SELECTIONS",
@@ -80,6 +83,24 @@ var helpLines = []string{
 	"",
 	"  Scroll: j/k or arrows, PgUp/PgDn (page), gg/G (top/bottom).",
 	"  Press ?, q, Enter or Esc to close this help.",
+}
+
+// helpLines is generated in init from helpLinesBase plus the static command
+// registry, so every Helix-compatible action name has a documented F1 entry.
+var helpLines []string
+
+func buildHelpLines() []string {
+	lines := append([]string(nil), helpLinesBase...)
+	lines = append(lines,
+		"",
+		"  STATIC COMMANDS (Helix names; bind in [keys.<mode>] or run at ':')",
+	)
+	cmds := append([]commandDef(nil), staticCommands...)
+	sort.Slice(cmds, func(i, j int) bool { return cmds[i].name < cmds[j].name })
+	for _, c := range cmds {
+		lines = append(lines, fmt.Sprintf("    %-30s %s", c.name, c.doc))
+	}
+	return lines
 }
 
 // openHelp enters help mode from the top every time it is invoked.

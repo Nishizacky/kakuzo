@@ -20,10 +20,6 @@ type Whitespace struct {
 	Trailing bool   // only mark trailing spaces when true
 }
 
-func (w Whitespace) active() bool {
-	return w.Tab != "" || w.Space != "" || w.EOL != ""
-}
-
 // Range is a selection (or collapsed cursor) expressed in buffer byte offsets.
 type Range struct {
 	Start int
@@ -642,7 +638,7 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespa
 		if gw > r.W-2 {
 			gw = r.W - 2
 		}
-		right := minInt(r.X+r.W, w)
+		right := min(r.X+r.W, w)
 		var lineSpans [][]Span
 		if !noHighlight {
 			lineSpans = hl.spans(p.Path, p.SyntaxLines, p.TopLine, len(p.Lines))
@@ -725,13 +721,6 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespa
 			}
 		}
 	}
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func drawCompletion(rows [][]Cell, contentH, gw, w int, items []string, sel int) {

@@ -291,6 +291,14 @@ func (b *Buffer) Apply(edits []Edit, coalesce bool) any {
 	return nil
 }
 
+// BreakUndo prevents the next insertion from coalescing with the previous
+// undo entry (Helix `commit_undo_checkpoint`).
+func (b *Buffer) BreakUndo() {
+	if len(b.undoStack) > 0 {
+		b.undoStack[len(b.undoStack)-1].coalescePos = -1
+	}
+}
+
 // SetUndoMeta attaches editor-owned metadata to the most recent undo entry.
 func (b *Buffer) SetUndoMeta(meta any) {
 	if len(b.undoStack) > 0 {

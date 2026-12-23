@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"strconv"
+
 	"kakuzo/internal/buffer"
 	"kakuzo/internal/selection"
 	"kakuzo/internal/ui"
@@ -61,6 +63,7 @@ func (e *Editor) loadWindow(w *Window) {
 	e.scroll = w.scroll
 	e.desiredCol = w.desiredCol
 	e.activeWin = w
+	e.bufferIndex(w.buf)
 	e.stopLSP()
 	e.startLSP()
 }
@@ -147,7 +150,7 @@ func (e *Editor) splitWindow(dir byte, b *buffer.Buffer) {
 	e.wins = append(e.wins, w)
 	e.root = splitLeaf(e.root, e.activeWin, w, dir)
 	e.loadWindow(w)
-	e.setMessage("split window (" + itoaN(len(e.wins)) + ")")
+	e.setMessage("split window (" + strconv.Itoa(len(e.wins)) + ")")
 }
 
 func (e *Editor) closeWindow() {

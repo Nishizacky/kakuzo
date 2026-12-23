@@ -27,19 +27,30 @@ type lspClient interface {
 	Completion(ctx context.Context, uri string, pos lsp.Position) ([]lsp.CompletionItem, error)
 	Hover(ctx context.Context, uri string, pos lsp.Position) (string, error)
 	Definition(ctx context.Context, uri string, pos lsp.Position) ([]lsp.Location, error)
+	Declaration(ctx context.Context, uri string, pos lsp.Position) ([]lsp.Location, error)
+	TypeDefinition(ctx context.Context, uri string, pos lsp.Position) ([]lsp.Location, error)
+	Implementation(ctx context.Context, uri string, pos lsp.Position) ([]lsp.Location, error)
 	References(ctx context.Context, uri string, pos lsp.Position) ([]lsp.Location, error)
 	Rename(ctx context.Context, uri string, pos lsp.Position, newName string) (*lsp.WorkspaceEdit, error)
 	Formatting(ctx context.Context, uri string, tabSize int) ([]lsp.TextEdit, error)
+	RangeFormatting(ctx context.Context, uri string, rng lsp.Range, tabSize int) ([]lsp.TextEdit, error)
+	CodeAction(ctx context.Context, uri string, rng lsp.Range, diags []lsp.Diagnostic) ([]lsp.CodeAction, error)
+	SignatureHelp(ctx context.Context, uri string, pos lsp.Position) (*lsp.SignatureHelp, error)
+	WorkspaceSymbol(ctx context.Context, query string) ([]lsp.SymbolInformation, error)
+	DocumentSymbol(ctx context.Context, uri string) ([]lsp.SymbolInformation, error)
 	Name() string
 }
 
 type lspResult struct {
-	kind      string
-	message   string
-	items     []lsp.CompletionItem
-	locations []lsp.Location
-	edits     []lsp.TextEdit
-	err       error
+	kind        string
+	message     string
+	items       []lsp.CompletionItem
+	locations   []lsp.Location
+	edits       []lsp.TextEdit
+	codeActions []lsp.CodeAction
+	signatures  []string
+	symbols     []lsp.SymbolInformation
+	err         error
 }
 
 var _ lspClient = (*lsp.Client)(nil)
@@ -128,10 +139,6 @@ func (e *Editor) lspEvents() <-chan lsp.Notification {
 	return c.Notifications()
 }
 
-func (e *Editor) lspResults() <-chan lspResult {
-	return e.lspResultCh
-}
-
 func (e *Editor) lSPChangeTimer() <-chan time.Time {
 	if !e.lspDirty || e.client() == nil {
 		return nil
@@ -187,6 +194,15 @@ func (e *Editor) handleLSPEvent(n lsp.Notification) {
 			}
 		}
 		e.lspDiags = diags
+		e.lspDiagList = p.Diagnostics
+		if e.lspWorkspaceDiags == nil {
+			e.lspWorkspaceDiags = map[string][]lsp.Diagnostic{}
+		}
+		if len(p.Diagnostics) == 0 {
+			delete(e.lspWorkspaceDiags, p.URI)
+		} else {
+			e.lspWorkspaceDiags[p.URI] = p.Diagnostics
+		}
 	case "window/showMessage":
 		var p struct {
 			Type    int    `json:"type"`
@@ -200,106 +216,173 @@ func (e *Editor) handleLSPEvent(n lsp.Notification) {
 
 // LSP commands.
 
-func (e *Editor) requestCompletion() {
+// requestLSP runs fn against the active language server in the background
+// and posts its result back to the editor event loop.
+func (e *Editor) requestLSP(timeout time.Duration, fn func(context.Context, lspClient) lspResult) {
 	c := e.client()
 	if c == nil {
 		e.setError("no language server for this file")
 		return
 	}
-	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		items, err := c.Completion(ctx, uri, pos)
-		e.postLSPResult(lspResult{kind: "completion", items: items, err: err})
+		e.postLSPResult(fn(ctx, c))
 	}()
+}
+
+func (e *Editor) requestCompletion() {
+	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		items, err := c.Completion(ctx, uri, pos)
+		return lspResult{kind: "completion", items: items, err: err}
+	})
 }
 
 func (e *Editor) requestHover() {
-	c := e.client()
-	if c == nil {
-		e.setError("no language server for this file")
-		return
-	}
 	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
 		text, err := c.Hover(ctx, uri, pos)
-		e.postLSPResult(lspResult{kind: "hover", message: text, err: err})
-	}()
+		return lspResult{kind: "hover", message: text, err: err}
+	})
 }
 
 func (e *Editor) requestDefinition() {
-	c := e.client()
-	if c == nil {
-		e.setError("no language server for this file")
-		return
-	}
 	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
 		locs, err := c.Definition(ctx, uri, pos)
-		e.postLSPResult(lspResult{kind: "definition", locations: locs, err: err})
-	}()
+		return lspResult{kind: "definition", locations: locs, err: err}
+	})
 }
 
 func (e *Editor) requestReferences() {
-	c := e.client()
-	if c == nil {
-		e.setError("no language server for this file")
-		return
-	}
 	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
 		locs, err := c.References(ctx, uri, pos)
-		e.postLSPResult(lspResult{kind: "references", locations: locs, err: err})
-	}()
+		return lspResult{kind: "references", locations: locs, err: err}
+	})
 }
 
-func (e *Editor) requestFormat() {
-	c := e.client()
-	if c == nil {
-		e.setError("no language server for this file")
-		return
-	}
-	uri := e.uri()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		tabSize := e.cfg.TabSize
-		if tabSize <= 0 {
-			tabSize = 4
+// requestLocationKind sends one of the LSP navigation requests and tags its
+// result with kind so applyLSPResult can jump or show a picker.
+func (e *Editor) requestLocationKind(kind string) {
+	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		var locs []lsp.Location
+		var err error
+		switch kind {
+		case "declaration":
+			locs, err = c.Declaration(ctx, uri, pos)
+		case "type-definition":
+			locs, err = c.TypeDefinition(ctx, uri, pos)
+		case "implementation":
+			locs, err = c.Implementation(ctx, uri, pos)
+		case "reference":
+			locs, err = c.References(ctx, uri, pos)
 		}
-		edits, err := c.Formatting(ctx, uri, tabSize)
-		e.postLSPResult(lspResult{kind: "format", edits: edits, err: err})
-	}()
+		return lspResult{kind: kind, locations: locs, err: err}
+	})
+}
+
+func (e *Editor) requestCodeAction() {
+	uri := e.uri()
+	main := e.sels.Main()
+	start, end := main.Start(), main.End()
+	line, _ := e.buf.LineCol(start)
+	endLine, _ := e.buf.LineCol(end)
+	rng := lsp.Range{
+		Start: e.pos(start),
+		End:   e.pos(end),
+	}
+	var diags []lsp.Diagnostic
+	for _, d := range e.lspDiagList {
+		if d.Range.Start.Line >= line && d.Range.Start.Line <= endLine {
+			diags = append(diags, d)
+		}
+	}
+	e.requestLSP(3*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		actions, err := c.CodeAction(ctx, uri, rng, diags)
+		return lspResult{kind: "code-actions", codeActions: actions, err: err}
+	})
+}
+
+func (e *Editor) requestSignatureHelp() {
+	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		help, err := c.SignatureHelp(ctx, uri, pos)
+		var labels []string
+		if help != nil {
+			for _, sig := range help.Signatures {
+				labels = append(labels, sig.Label)
+			}
+		}
+		return lspResult{kind: "signature-help", signatures: labels, err: err}
+	})
+}
+
+func (e *Editor) requestDocumentSymbol() {
+	uri := e.uri()
+	e.requestLSP(3*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		symbols, err := c.DocumentSymbol(ctx, uri)
+		return lspResult{kind: "document-symbols", symbols: symbols, err: err}
+	})
+}
+
+func (e *Editor) requestReferencesToSelections() {
+	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		locs, err := c.References(ctx, uri, pos)
+		return lspResult{kind: "references-select", locations: locs, err: err}
+	})
+}
+
+func (e *Editor) requestWorkspaceSymbol(query string) {
+	e.requestLSP(3*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		symbols, err := c.WorkspaceSymbol(ctx, query)
+		return lspResult{kind: "workspace-symbols", symbols: symbols, err: err}
+	})
+}
+
+func (e *Editor) requestFormat(selectionOnly bool) {
+	uri := e.uri()
+	tabSize := e.cfg.TabSize
+	if tabSize <= 0 {
+		tabSize = 4
+	}
+	var rng lsp.Range
+	if selectionOnly {
+		main := e.sels.Main()
+		if !main.Empty() {
+			rng = lsp.Range{Start: e.pos(main.Start()), End: e.pos(main.End())}
+		} else {
+			selectionOnly = false
+		}
+	}
+	e.requestLSP(3*time.Second, func(ctx context.Context, c lspClient) lspResult {
+		var edits []lsp.TextEdit
+		var err error
+		if selectionOnly {
+			edits, err = c.RangeFormatting(ctx, uri, rng, tabSize)
+		} else {
+			edits, err = c.Formatting(ctx, uri, tabSize)
+		}
+		return lspResult{kind: "format", edits: edits, err: err}
+	})
 }
 
 func (e *Editor) requestRename(newName string) {
-	c := e.client()
-	if c == nil {
-		e.setError("no language server for this file")
-		return
-	}
 	uri, pos := e.uri(), e.pos(e.sels.Main().Head)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+	e.requestLSP(2*time.Second, func(ctx context.Context, c lspClient) lspResult {
 		edit, err := c.Rename(ctx, uri, pos, newName)
 		if err != nil {
-			e.postLSPResult(lspResult{kind: "error", err: err})
-			return
+			return lspResult{kind: "error", err: err}
 		}
 		var edits []lsp.TextEdit
 		if edit != nil {
 			edits = edit.Changes[uri]
 		}
-		e.postLSPResult(lspResult{kind: "rename", edits: edits})
-	}()
+		return lspResult{kind: "rename", edits: edits}
+	})
 }
 
 func (e *Editor) applyLSPResult(r lspResult) {
@@ -332,6 +415,10 @@ func (e *Editor) applyLSPResult(r lspResult) {
 			e.setMessage("no hover info")
 		} else {
 			e.setMessage(msg)
+			if strings.Contains(r.message, "\n") {
+				e.popupTitle = "hover"
+				e.popupLines = strings.Split(r.message, "\n")
+			}
 		}
 	case "definition", "references":
 		uri := e.uri()
@@ -352,30 +439,76 @@ func (e *Editor) applyLSPResult(r lspResult) {
 		} else {
 			e.setMessage("definition: " + locationLabel(loc, uri))
 		}
+	case "declaration", "type-definition", "implementation", "reference":
+		e.applyLocationResult(r.kind, r.locations)
 	case "format", "rename":
 		if len(r.edits) == 0 {
 			e.setMessage("no edits")
 			break
 		}
-		edits := make([]buffer.Edit, 0, len(r.edits))
-		for _, te := range r.edits {
-			start := e.buf.PosFromUTF16(te.Range.Start.Line, te.Range.Start.Character)
-			end := e.buf.PosFromUTF16(te.Range.End.Line, te.Range.End.Character)
-			edits = append(edits, buffer.Edit{Start: start, End: end, Text: te.NewText})
+		e.applyLSPEdits(r.edits)
+		e.setMessage(r.kind + ": applied " + strconv.Itoa(len(r.edits)) + " edits")
+	case "code-actions":
+		e.startCodeActionPicker(r.codeActions)
+	case "signature-help":
+		if len(r.signatures) == 0 {
+			e.setMessage("no signature help")
+			break
 		}
-		sort.Slice(edits, func(i, j int) bool { return edits[i].Start > edits[j].Start })
-		before := e.sels
-		for _, ed := range edits {
-			e.buf.Delete(ed.Start, ed.End)
-			if ed.Text != "" {
-				e.buf.Insert(ed.Start, ed.Text)
+		msg := strings.Join(strings.Fields(r.signatures[0]), " ")
+		e.setMessage(msg)
+		if len(r.signatures) > 1 {
+			e.popupTitle = "signatures"
+			e.popupLines = r.signatures
+		}
+	case "workspace-symbols":
+		e.startSymbolPicker(r.symbols)
+	case "document-symbols":
+		e.startSymbolPicker(r.symbols)
+	case "references-select":
+		uri := e.uri()
+		var items []selection.Selection
+		for _, loc := range r.locations {
+			if loc.URI != uri {
+				continue
+			}
+			start := e.buf.PosFromUTF16(loc.Range.Start.Line, loc.Range.Start.Character)
+			end := e.buf.PosFromUTF16(loc.Range.End.Line, loc.Range.End.Character)
+			if end > start {
+				items = append(items, selection.Selection{Anchor: start, Head: end})
 			}
 		}
-		e.sels = before.Translate(edits)
-		e.setMessage(r.kind + ": applied " + strconv.Itoa(len(edits)) + " edits")
+		if len(items) == 0 {
+			e.setMessage("no references in this file")
+			break
+		}
+		e.sels = selection.FromRanges(items, 0)
+		e.syncDesiredCol()
+		e.setMessage("selected " + strconv.Itoa(len(items)) + " reference(s)")
 	case "error":
 		e.setError("LSP: " + r.message)
 	}
+}
+
+// applyLSPEdits applies TextEdits belonging to the current buffer as one
+// undoable transaction, translating selections through it.
+func (e *Editor) applyLSPEdits(edits []lsp.TextEdit) {
+	out := make([]buffer.Edit, 0, len(edits))
+	for _, te := range edits {
+		start := e.buf.PosFromUTF16(te.Range.Start.Line, te.Range.Start.Character)
+		end := e.buf.PosFromUTF16(te.Range.End.Line, te.Range.End.Character)
+		if end < start {
+			continue
+		}
+		out = append(out, buffer.Edit{Start: start, End: end, Text: te.NewText})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Start != out[j].Start {
+			return out[i].Start < out[j].Start
+		}
+		return out[i].End < out[j].End
+	})
+	e.applyEdits(out, false)
 }
 
 func locationLabel(loc lsp.Location, currentURI string) string {

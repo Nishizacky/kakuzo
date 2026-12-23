@@ -1,94 +1,42 @@
 package editor
 
 import (
+	"unicode"
+
 	"kakuzo/internal/buffer"
 	"kakuzo/internal/selection"
 )
 
 // ---------- T26: Ctrl-c — comment / uncomment ----------
 
-func (e *Editor) toggleComments() {
-	lines := e.selectedLines()
-	if len(lines) == 0 {
-		return
-	}
-	allCommented := true
-	for _, l := range lines {
-		if !lineIsCommented(e.buf, l) {
-			allCommented = false
+// lineIndentEnd returns the byte offset of the first non-whitespace rune on
+// line, or the line end for blank lines.
+func lineIndentEnd(b *buffer.Buffer, line int) int {
+	pos, end := b.LineStart(line), b.LineEnd(line)
+	for pos < end {
+		r, sz := b.RuneAt(pos)
+		if !unicode.IsSpace(r) {
 			break
 		}
+		pos += sz
 	}
-	var edits []buffer.Edit
-	for _, l := range lines {
-		start := e.buf.LineStart(l)
-		end := e.buf.LineEnd(l)
-		p := start
-		for p < end {
-			r, sz := e.buf.RuneAt(p)
-			if r != ' ' && r != '\t' {
-				break
-			}
-			p += sz
-		}
-		if allCommented {
-			if p >= end {
-				continue
-			}
-			r, sz := e.buf.RuneAt(p)
-			if r != '#' {
-				continue
-			}
-			q := p + sz
-			if next, nsz := e.buf.RuneAt(q); next == ' ' && nsz > 0 {
-				q += nsz
-			}
-			// Remove only the comment prefix, preserving indentation.
-			edits = append(edits, buffer.Edit{Start: p, End: q})
-			continue
-		}
-		if p < end {
-			r, sz := e.buf.RuneAt(p)
-			if r == '#' {
-				continue // already commented: leave it alone
-			}
-			_ = sz
-		}
-		edits = append(edits, buffer.Edit{Start: p, End: p, Text: "# "})
-	}
-	e.applyEdits(edits, false)
-}
-
-func lineIsCommented(b *buffer.Buffer, line int) bool {
-	start, end := b.LineStart(line), b.LineEnd(line)
-	p := start
-	for p < end {
-		r, sz := b.RuneAt(p)
-		if r != ' ' && r != '\t' {
-			return r == '#'
-		}
-		p += sz
-	}
-	return false // blank lines are not considered commented
+	return pos
 }
 
 // ---------- T27: match mode jump ----------
 
 func (e *Editor) jumpToMatch() {
 	pos := e.sels.Main().Head
-	a, z, o, c, ok := selection.MatchPair(e.buf, pos)
+	a, z, o, _, ok := selection.MatchPair(e.buf, pos)
 	if !ok {
 		e.setError("no matching delimiter")
 		return
 	}
 	at, _ := e.buf.RuneAt(pos)
-	target := z
+	target := a
 	if at == o {
 		target = z
-	} else {
-		target = a
 	}
-	_ = c
 	e.pushJump(pos)
 	e.sels = selection.New(target, target)
 	e.syncDesiredCol()
@@ -117,20 +65,17 @@ func (e *Editor) surroundAdd(r rune) {
 	e.applyEdits(edits, false)
 }
 
-func (e *Editor) pairAtCursor(r rune) (int, int, rune, rune, bool) {
+// pairAtCursor finds the delimiter pair surrounding the main cursor.
+func (e *Editor) pairAtCursor(r rune) (int, int, bool) {
 	open, close, ok := selection.DelimiterPair(r)
 	if !ok {
-		return 0, 0, 0, 0, false
+		return 0, 0, false
 	}
-	a, z, found := selection.FindPair(e.buf, e.sels.Main().Head, open, close)
-	if !found {
-		return 0, 0, 0, 0, false
-	}
-	return a, z, open, close, true
+	return selection.FindPair(e.buf, e.sels.Main().Head, open, close)
 }
 
 func (e *Editor) surroundDelete(r rune) {
-	a, z, _, _, ok := e.pairAtCursor(r)
+	a, z, ok := e.pairAtCursor(r)
 	if !ok {
 		e.setError("no surrounding pair")
 		return
@@ -143,7 +88,7 @@ func (e *Editor) surroundDelete(r rune) {
 }
 
 func (e *Editor) surroundReplace(oldRune, newRune rune) {
-	a, z, _, _, ok := e.pairAtCursor(oldRune)
+	a, z, ok := e.pairAtCursor(oldRune)
 	if !ok {
 		e.setError("no surrounding pair")
 		return

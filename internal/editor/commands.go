@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"kakuzo/internal/buffer"
@@ -74,7 +75,7 @@ func (e *Editor) yankSelections() {
 	reg := e.takeRegister()
 	e.setRegisterValues(reg, yanks)
 	e.sels = e.sels.Collapse()
-	e.setMessage("yanked " + itoaN(len(sel)) + " selection(s) into " + string(reg))
+	e.setMessage("yanked " + strconv.Itoa(len(sel)) + " selection(s) into " + string(reg))
 }
 
 func (e *Editor) changeSelections() { e.changeSelectionsYank(true) }
@@ -170,7 +171,7 @@ func (e *Editor) replaceSelections(r rune) {
 		edits[i] = buffer.Edit{Start: s.Start(), End: s.End(), Text: string(r)}
 	}
 	e.applyEdits(edits, false)
-	e.setMessage("replaced " + itoaN(len(sel)))
+	e.setMessage("replaced " + strconv.Itoa(len(sel)))
 }
 
 // splitSelections splits every non-empty selection into per-character selections.
@@ -219,7 +220,7 @@ func (e *Editor) copyToNextMatch() {
 	}
 	data := e.buf.String()
 	from := main.End()
-	idx := strings.Index(data[minInt(from, len(data)):], needle)
+	idx := strings.Index(data[min(from, len(data)):], needle)
 	if idx < 0 {
 		idx = strings.Index(data, needle)
 	}
@@ -241,7 +242,7 @@ func (e *Editor) fullLineSelected(s selection.Selection) bool {
 		return false
 	}
 	l1, _ := e.buf.LineCol(s.Start())
-	l2, _ := e.buf.LineCol(minInt(s.End(), e.buf.Len()))
+	l2, _ := e.buf.LineCol(min(s.End(), e.buf.Len()))
 	start := e.buf.LineStart(l1)
 	end := e.buf.LineEnd(l2)
 	if l2+1 < e.buf.LineCount() {
@@ -285,29 +286,6 @@ func (e *Editor) selectLines(onlyCurrent bool, n int) {
 	e.syncDesiredCol()
 }
 
-// selectLineCount selects n consecutive full lines from each selection's head.
-func (e *Editor) selectLineCount(n int) {
-	if n < 1 {
-		n = 1
-	}
-	items := make([]selection.Selection, 0, e.sels.Len())
-	for _, s := range e.sels.All() {
-		line, _ := e.buf.LineCol(s.Head)
-		last := line + n - 1
-		if last >= e.buf.LineCount() {
-			last = e.buf.LineCount() - 1
-		}
-		start := e.buf.LineStart(line)
-		end := e.buf.LineEnd(last)
-		if last+1 < e.buf.LineCount() {
-			end++ // include trailing newline
-		}
-		items = append(items, selection.Selection{Anchor: start, Head: end})
-	}
-	e.sels = selection.FromRanges(items, e.sels.MainIndex())
-	e.syncDesiredCol()
-}
-
 // selectMatchesAndSearch copies the main selection into the search register
 // and selects all literal matches (Helix `*`).
 func (e *Editor) selectMatchesAndSearch() {
@@ -336,20 +314,18 @@ func (e *Editor) selectAllMatches(needle string) {
 	}
 }
 
-func compileSearch(pattern string) (*regexp.Regexp, error) {
+// compileSearch compiles pattern as a regular expression, falling back to a
+// literal search when the pattern is not valid regexp.
+func compileSearch(pattern string) *regexp.Regexp {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		// Fall back to literal search if the pattern is not valid regexp.
-		return regexp.Compile(regexp.QuoteMeta(pattern))
+		return regexp.MustCompile(regexp.QuoteMeta(pattern))
 	}
-	return re, nil
+	return re
 }
 
 func (e *Editor) findMatches(pattern string) [][2]int {
-	re, err := compileSearch(pattern)
-	if err != nil {
-		return nil
-	}
+	re := compileSearch(pattern)
 	data := e.buf.String()
 	locs := re.FindAllStringIndex(data, -1)
 	out := make([][2]int, 0, len(locs))
@@ -530,7 +506,7 @@ func (e *Editor) deleteCharForward() {
 func (e *Editor) openLine(below bool) {
 	var edits []buffer.Edit
 	var heads []int
-	for i, s := range e.sels.All() {
+	for _, s := range e.sels.All() {
 		line, _ := e.buf.LineCol(s.Head)
 		if below {
 			pos := e.buf.LineEnd(line)
@@ -544,7 +520,6 @@ func (e *Editor) openLine(below bool) {
 			edits = append(edits, buffer.Edit{Start: pos, End: pos, Text: "\n"})
 			heads = append(heads, pos)
 		}
-		_ = i
 	}
 	if len(edits) == 0 {
 		return
@@ -598,28 +573,18 @@ func (e *Editor) repeatLastEdit() {
 }
 
 // commandNames lists every built-in :command. Keep it in sync with the switch
-// in executeCommand; the ':' prompt uses it for its candidate menu.
+// in executeCommand; the ':' prompt uses it for its candidate menu alongside
+// the static command registry.
 var commandNames = []string{
 	"q", "quit", "w", "write", "wq", "x", "write-quit",
 	"format", "rename", "lsp", "o", "open", "vs", "vsplit",
 	"hs", "hsplit", "sh", "insert-output", "append-output",
 	"pipe", "pipe-to", "help", "h",
-}
-
-// commandCandidates returns command names matching the text typed so far.
-// Candidates are only shown while the command name itself is being typed,
-// i.e. before the first space introduces arguments.
-func commandCandidates(line string) []string {
-	if strings.ContainsAny(line, " \t") {
-		return nil
-	}
-	var out []string
-	for _, name := range commandNames {
-		if strings.HasPrefix(name, line) {
-			out = append(out, name)
-		}
-	}
-	return out
+	"global-search", "keep-selections", "remove-selections",
+	"merge-selections", "merge-consecutive-selections",
+	"bn", "bp", "buffers", "workspace-symbol", "command-palette",
+	"select-textobject-inner", "select-textobject-around",
+	"surround-add", "surround-delete", "surround-replace",
 }
 
 func (e *Editor) executeCommand(line string) {
@@ -653,7 +618,7 @@ func (e *Editor) executeCommand(line string) {
 			e.setError("write: " + err.Error())
 			return
 		}
-		e.setMessage("wrote " + itoaN(len(e.buf.Bytes())) + " bytes")
+		e.setMessage("wrote " + strconv.Itoa(len(e.buf.Bytes())) + " bytes")
 	case "wq", "x", "write-quit":
 		path := strings.TrimSpace(arg)
 		if path != "" {
@@ -670,7 +635,9 @@ func (e *Editor) executeCommand(line string) {
 		}
 		e.quit = true
 	case "format":
-		e.requestFormat()
+		e.requestFormat(false)
+	case "workspace-symbol":
+		e.requestWorkspaceSymbol(strings.TrimSpace(arg))
 	case "rename":
 		e.renameCommand(arg)
 	case "lsp":
@@ -698,9 +665,69 @@ func (e *Editor) executeCommand(line string) {
 		e.filterSelections(strings.TrimSpace(arg), true)
 	case "help", "h":
 		e.openHelp()
+	case "global-search":
+		e.globalSearch(strings.TrimSpace(arg))
+	case "keep-selections":
+		e.keepSelections(strings.TrimSpace(arg))
+	case "remove-selections":
+		e.removeSelections(strings.TrimSpace(arg))
+	case "merge-selections":
+		e.mergeSelections()
+	case "merge-consecutive-selections":
+		e.mergeConsecutiveSelections()
+	case "bn":
+		e.switchBuffer(1)
+	case "bp":
+		e.switchBuffer(-1)
+	case "buffers":
+		e.startBufferPicker()
+	case "select-textobject-inner", "select-textobject-around":
+		arg = strings.TrimSpace(arg)
+		if arg == "" {
+			e.setError("usage: " + base + " <object>")
+			return
+		}
+		e.applyTextObject(base == "select-textobject-around", rune(arg[0]))
+	case "surround-add", "surround-delete":
+		arg = strings.TrimSpace(arg)
+		if arg == "" {
+			e.setError("usage: " + base + " <char>")
+			return
+		}
+		if base == "surround-add" {
+			e.surroundAdd(rune(arg[0]))
+		} else {
+			e.surroundDelete(rune(arg[0]))
+		}
+	case "surround-replace":
+		arg = strings.TrimSpace(arg)
+		if len(arg) < 2 {
+			e.setError("usage: surround-replace <from><to>")
+			return
+		}
+		e.surroundReplace(rune(arg[0]), rune(arg[1]))
 	default:
+		if action, ok := lookupAction(cmd); ok {
+			action.fn(e)
+			return
+		}
 		e.setError("unknown command: " + cmd)
 	}
+}
+
+// expandTilde resolves a leading "~" or "~/" against the user's home.
+func expandTilde(path string) string {
+	switch {
+	case path == "~":
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+	case strings.HasPrefix(path, "~/"):
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
 }
 
 // openCommand loads path into the current buffer, discarding the old buffer.
@@ -710,15 +737,7 @@ func (e *Editor) openCommand(path string, force bool) {
 		e.setError("usage: :o <path>")
 		return
 	}
-	if strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			path = filepath.Join(home, path[2:])
-		}
-	} else if path == "~" {
-		if home, err := os.UserHomeDir(); err == nil {
-			path = home
-		}
-	}
+	path = expandTilde(path)
 	if e.buf.Dirty() && !force {
 		e.setError("no write since last change (use :o!)")
 		return
@@ -732,28 +751,13 @@ func (e *Editor) openCommand(path string, force bool) {
 		b = buffer.New("")
 		b.SetPath(path)
 	}
-	e.stopLSP()
-	e.buf = b
-	if e.activeWin != nil {
-		e.activeWin.buf = b
-	}
-	e.sels = selection.New(0, 0)
-	e.desiredCol = 0
-	e.scroll = 0
+	e.setActiveBuffer(b)
 	e.registers = nil
 	e.register = 0
 	e.lastEdit = nil
-	e.mode = ModeNormal
-	e.pending = ""
-	e.bindPending = nil
 	e.cmdline = ""
-	e.completions = nil
 	e.message = ""
 	e.search = ""
-	e.lspStatus = ""
-	e.lspDiags = nil
-	e.lspResultCh = nil
-	e.startLSP()
 	e.setMessage("opened " + displayPath(path))
 }
 
@@ -764,25 +768,4 @@ func (e *Editor) renameCommand(arg string) {
 		return
 	}
 	e.requestRename(name)
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func itoaN(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }

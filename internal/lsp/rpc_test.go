@@ -97,4 +97,3 @@ func TestURIHelpers(t *testing.T) {
 		t.Fatalf("PathFromURI = %q", got)
 	}
 }
-

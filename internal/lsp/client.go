@@ -3,7 +3,6 @@ package lsp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 )
 
@@ -16,10 +15,25 @@ func (c *Client) Initialize(rootURI string) error {
 		"rootUri":   rootURI,
 		"capabilities": map[string]any{
 			"textDocument": map[string]any{
-				"publishDiagnostics": map[string]any{},
+				"publishDiagnostics":      map[string]any{},
+				"definitionProvider":      true,
+				"declarationProvider":     true,
+				"typeDefinitionProvider":  true,
+				"implementationProvider":  true,
+				"referencesProvider":      true,
+				"renameProvider":          true,
+				"hoverProvider":           true,
+				"codeActionProvider":      true,
+				"signatureHelpProvider":   map[string]any{},
+				"formattingProvider":      true,
+				"rangeFormattingProvider": true,
+				"documentSymbolProvider":  true,
 				"completion": map[string]any{
 					"completionItem": map[string]any{"snippetSupport": false},
 				},
+			},
+			"workspace": map[string]any{
+				"symbolProvider": true,
 			},
 		},
 	}
@@ -73,18 +87,19 @@ func (c *Client) Hover(ctx context.Context, uri string, pos Position) (string, e
 	return HoverText(res.Contents), nil
 }
 
-func (c *Client) Definition(ctx context.Context, uri string, pos Position) ([]Location, error) {
-	params := TextDocumentPositionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos}
+// locationRequest handles the Location | Location[] | LocationLink[] | null
+// shapes allowed by LSP definition/declaration/implementation requests.
+func (c *Client) locationRequest(ctx context.Context, method string, params any) ([]Location, error) {
 	var raw json.RawMessage
-	if err := c.Request(ctx, "textDocument/definition", params, &raw); err != nil {
+	if err := c.Request(ctx, method, params, &raw); err != nil {
 		return nil, err
 	}
 	var locs []Location
-	if json.Unmarshal(raw, &locs) == nil {
+	if json.Unmarshal(raw, &locs) == nil && locs != nil {
 		return locs, nil
 	}
 	var links []LocationLink
-	if json.Unmarshal(raw, &links) == nil {
+	if json.Unmarshal(raw, &links) == nil && links != nil {
 		for _, l := range links {
 			locs = append(locs, Location{URI: l.TargetURI, Range: l.TargetSelection})
 		}
@@ -95,6 +110,26 @@ func (c *Client) Definition(ctx context.Context, uri string, pos Position) ([]Lo
 		return []Location{single}, nil
 	}
 	return nil, nil
+}
+
+func (c *Client) Definition(ctx context.Context, uri string, pos Position) ([]Location, error) {
+	params := TextDocumentPositionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos}
+	return c.locationRequest(ctx, "textDocument/definition", params)
+}
+
+func (c *Client) Declaration(ctx context.Context, uri string, pos Position) ([]Location, error) {
+	params := TextDocumentPositionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos}
+	return c.locationRequest(ctx, "textDocument/declaration", params)
+}
+
+func (c *Client) TypeDefinition(ctx context.Context, uri string, pos Position) ([]Location, error) {
+	params := TextDocumentPositionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos}
+	return c.locationRequest(ctx, "textDocument/typeDefinition", params)
+}
+
+func (c *Client) Implementation(ctx context.Context, uri string, pos Position) ([]Location, error) {
+	params := TextDocumentPositionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos}
+	return c.locationRequest(ctx, "textDocument/implementation", params)
 }
 
 func (c *Client) References(ctx context.Context, uri string, pos Position) ([]Location, error) {
@@ -135,10 +170,85 @@ func (c *Client) Formatting(ctx context.Context, uri string, tabSize int) ([]Tex
 	return edits, nil
 }
 
+func (c *Client) CodeAction(ctx context.Context, uri string, rng Range, diags []Diagnostic) ([]CodeAction, error) {
+	params := CodeActionParams{
+		TextDocument: TextDocumentIdentifier{URI: uri},
+		Range:        rng,
+		Context:      CodeActionContext{Diagnostics: diags},
+	}
+	var actions []CodeAction
+	if err := c.Request(ctx, "textDocument/codeAction", params, &actions); err != nil {
+		return nil, err
+	}
+	return actions, nil
+}
+
+func (c *Client) SignatureHelp(ctx context.Context, uri string, pos Position) (*SignatureHelp, error) {
+	params := TextDocumentPositionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: pos}
+	var help SignatureHelp
+	if err := c.Request(ctx, "textDocument/signatureHelp", params, &help); err != nil {
+		return nil, err
+	}
+	return &help, nil
+}
+
+func (c *Client) WorkspaceSymbol(ctx context.Context, query string) ([]SymbolInformation, error) {
+	var symbols []SymbolInformation
+	if err := c.Request(ctx, "workspace/symbol", WorkspaceSymbolParams{Query: query}, &symbols); err != nil {
+		return nil, err
+	}
+	return symbols, nil
+}
+
+// DocumentSymbol requests a flat SymbolInformation list by flattening the
+// hierarchical DocumentSymbol[] servers usually return.
+func (c *Client) DocumentSymbol(ctx context.Context, uri string) ([]SymbolInformation, error) {
+	params := DocumentSymbolParams{TextDocument: TextDocumentIdentifier{URI: uri}}
+	var raw json.RawMessage
+	if err := c.Request(ctx, "textDocument/documentSymbol", params, &raw); err != nil {
+		return nil, err
+	}
+	var flat []SymbolInformation
+	if err := json.Unmarshal(raw, &flat); err == nil && flat != nil {
+		return flat, nil
+	}
+	var tree []DocumentSymbol
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return nil, nil
+	}
+	var out []SymbolInformation
+	var walk func([]DocumentSymbol)
+	walk = func(list []DocumentSymbol) {
+		for _, s := range list {
+			out = append(out, SymbolInformation{
+				Name:     s.Name,
+				Kind:     s.Kind,
+				Location: Location{URI: uri, Range: s.SelectionRange},
+			})
+			walk(s.Children)
+		}
+	}
+	walk(tree)
+	return out, nil
+}
+
+func (c *Client) RangeFormatting(ctx context.Context, uri string, rng Range, tabSize int) ([]TextEdit, error) {
+	params := DocumentRangeFormattingParams{
+		TextDocument: TextDocumentIdentifier{URI: uri},
+		Range:        rng,
+		Options:      FormattingOptions{TabSize: tabSize, InsertSpaces: true},
+	}
+	var edits []TextEdit
+	if err := c.Request(ctx, "textDocument/rangeFormatting", params, &edits); err != nil {
+		return nil, err
+	}
+	return edits, nil
+}
+
 // Name returns the executable name of the server process.
 func (c *Client) Name() string {
-	if c.cmd != nil && c.cmd.Path != "" {
-		return fmt.Sprintf("%s", c.cmd.Args[0])
+	if c.cmd != nil && len(c.cmd.Args) > 0 {
+		return c.cmd.Args[0]
 	}
 	return "lsp"
 }

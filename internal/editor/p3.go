@@ -1,10 +1,12 @@
 package editor
 
 import (
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"kakuzo/internal/buffer"
 	"kakuzo/internal/selection"
@@ -31,33 +33,18 @@ func (e *Editor) replaceWithYank() {
 		edits[i] = buffer.Edit{Start: s.Start(), End: s.End(), Text: yanks[i%len(yanks)]}
 	}
 	e.applyEdits(edits, false)
-	e.setMessage("replaced " + itoaN(len(sel)))
+	e.setMessage("replaced " + strconv.Itoa(len(sel)))
 }
 
 // ---------- T20: J — join lines ----------
 
 func (e *Editor) joinLines() {
-	lines := map[int]bool{}
-	for _, s := range e.sels.All() {
-		first, _ := e.buf.LineCol(s.Start())
-		last, _ := e.buf.LineCol(minInt(s.End(), e.buf.Len()))
-		for l := first; l <= last; l++ {
-			lines[l] = true
-		}
-	}
+	lines := e.selectedLines()
 	if len(lines) < 2 {
 		e.setError("select multiple lines to join")
 		return
 	}
-	lo, hi := int(^uint(0)>>1), -1
-	for l := range lines {
-		if l < lo {
-			lo = l
-		}
-		if l > hi {
-			hi = l
-		}
-	}
+	lo, hi := lines[0], lines[len(lines)-1]
 	parts := make([]string, 0, hi-lo+1)
 	for l := lo; l <= hi; l++ {
 		parts = append(parts, strings.TrimRight(e.buf.LineContent(l), " \t"))
@@ -76,7 +63,7 @@ func (e *Editor) selectedLines() []int {
 	var out []int
 	for _, s := range e.sels.All() {
 		first, _ := e.buf.LineCol(s.Start())
-		last, _ := e.buf.LineCol(minInt(s.End(), e.buf.Len()))
+		last, _ := e.buf.LineCol(min(s.End(), e.buf.Len()))
 		for l := first; l <= last; l++ {
 			if !seen[l] {
 				seen[l] = true
@@ -153,7 +140,7 @@ func (e *Editor) adjustNumbers(dir int) {
 		if s.Empty() {
 			// Pick the number nearest the cursor when editing a bare cursor.
 			target := s.Head - start
-			best := int(^uint(0) >> 1)
+			best := math.MaxInt
 			for _, m := range locs {
 				d := 0
 				if m[0] > target {
@@ -202,12 +189,7 @@ func (e *Editor) toggleMacro() {
 		e.setMessage("macro saved to " + string(e.recordingReg))
 		return
 	}
-	reg := e.register
-	if reg == 0 {
-		reg = '@'
-	}
-	e.register = 0
-	e.recordingReg = reg
+	e.recordingReg = e.takeRegister()
 	e.macroBuf = nil
 	e.recording = true
 	e.setMessage(e.recordingLabel())
@@ -217,11 +199,7 @@ func (e *Editor) playMacro() {
 	if e.playing {
 		return
 	}
-	reg := e.register
-	if reg == 0 {
-		reg = '@'
-	}
-	e.register = 0
+	reg := e.takeRegister()
 	keys := e.macros[reg]
 	if len(keys) == 0 {
 		e.setError("no macro in " + string(reg))
@@ -258,7 +236,7 @@ func (e *Editor) gotoJump(dir int) {
 		return
 	}
 	e.jumpIdx = idx
-	pos := minInt(e.jumps[idx], e.buf.Len())
+	pos := min(e.jumps[idx], e.buf.Len())
 	e.sels = selection.New(pos, pos)
 	e.syncDesiredCol()
 }
@@ -300,7 +278,7 @@ func (e *Editor) startLabelJump() {
 						label = string(base[0]) + strconv.Itoa(n%10)
 					}
 					seen[label] = true
-					col := utf8RuneCount(e.buf.Slice(start, p))
+					col := utf8.RuneCountInString(e.buf.Slice(start, p))
 					labels = append(labels, ui.Label{Text: label, Line: line, Col: col, Pos: p})
 				}
 				// Skip the rest of the word.
@@ -325,5 +303,3 @@ func (e *Editor) startLabelJump() {
 	e.labelBuf = ""
 	e.setMessage("type a 2-character label")
 }
-
-func utf8RuneCount(s string) int { return len([]rune(s)) }

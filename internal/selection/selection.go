@@ -3,6 +3,7 @@
 package selection
 
 import (
+	"regexp"
 	"sort"
 
 	"kakuzo/internal/buffer"
@@ -58,8 +59,8 @@ func New(anchor, head int) SelectionSet {
 	return SelectionSet{items: []Selection{{Anchor: anchor, Head: head}}, main: 0}
 }
 
-// Normalize sorts and merges overlapping selections, tracking which merged
-// selection contains the original main selection.
+// Normalize sorts and merges overlapping selections while tracking which
+// merged selection contains the original main selection.
 func Normalize(items []Selection, main int) ([]Selection, int) {
 	return normalize(items, main, false)
 }
@@ -74,16 +75,17 @@ func normalize(items []Selection, main int, keepCollapsed bool) ([]Selection, in
 	if len(items) == 0 {
 		return []Selection{}, 0
 	}
-	type tagged struct {
-		sel Selection
-		tag int
+	// Remember whether each merged group contains the original main selection.
+	type group struct {
+		sel     Selection
+		hasMain bool
 	}
-	taggedItems := make([]tagged, len(items))
+	groups := make([]group, len(items))
 	for i, s := range items {
-		taggedItems[i] = tagged{sel: s, tag: i}
+		groups[i] = group{sel: s, hasMain: i == main}
 	}
-	sort.SliceStable(taggedItems, func(i, j int) bool {
-		a, b := taggedItems[i].sel, taggedItems[j].sel
+	sort.SliceStable(groups, func(i, j int) bool {
+		a, b := groups[i].sel, groups[j].sel
 		if a.Start() != b.Start() {
 			return a.Start() < b.Start()
 		}
@@ -91,10 +93,9 @@ func normalize(items []Selection, main int, keepCollapsed bool) ([]Selection, in
 	})
 
 	out := []Selection{}
-	tags := []map[int]bool{}
-	for _, it := range taggedItems {
-		s := it.sel
-		tagset := map[int]bool{it.tag: true}
+	var hasMain []bool
+	for _, g := range groups {
+		s := g.sel
 		if len(out) > 0 {
 			last := out[len(out)-1]
 			overlap := s.Start() < last.End() ||
@@ -104,10 +105,7 @@ func normalize(items []Selection, main int, keepCollapsed bool) ([]Selection, in
 					last.Head = s.End() // s is forward from Start
 				}
 				out[len(out)-1] = last
-				for k := range tags[len(tags)-1] {
-					tagset[k] = true
-				}
-				tags[len(tags)-1] = tagset
+				hasMain[len(hasMain)-1] = hasMain[len(hasMain)-1] || g.hasMain
 				continue
 			}
 		}
@@ -118,11 +116,11 @@ func normalize(items []Selection, main int, keepCollapsed bool) ([]Selection, in
 			s.Anchor, s.Head = s.Start(), s.End()
 		}
 		out = append(out, s)
-		tags = append(tags, tagset)
+		hasMain = append(hasMain, g.hasMain)
 	}
 	mainIdx := 0
-	for i, t := range tags {
-		if t[main] {
+	for i, ok := range hasMain {
+		if ok {
 			mainIdx = i
 			break
 		}
@@ -192,6 +190,112 @@ func (ss SelectionSet) Flip() SelectionSet {
 		items[i] = Selection{Anchor: s.Head, Head: s.Anchor}
 	}
 	return FromRanges(items, ss.main)
+}
+
+// EnsureForward makes every selection forward (Anchor <= Head).
+func (ss SelectionSet) EnsureForward() SelectionSet {
+	items := make([]Selection, len(ss.items))
+	for i, s := range ss.items {
+		if s.Dir() < 0 {
+			items[i] = Selection{Anchor: s.Start(), Head: s.End()}
+		} else {
+			items[i] = s
+		}
+	}
+	return FromRanges(items, ss.main)
+}
+
+// KeepMatching retains only selections whose text matches re.
+func (ss SelectionSet) KeepMatching(b *buffer.Buffer, re *regexp.Regexp) SelectionSet {
+	return ss.filterMatching(b, re, true)
+}
+
+// RemoveMatching drops selections whose text matches re.
+func (ss SelectionSet) RemoveMatching(b *buffer.Buffer, re *regexp.Regexp) SelectionSet {
+	return ss.filterMatching(b, re, false)
+}
+
+func (ss SelectionSet) filterMatching(b *buffer.Buffer, re *regexp.Regexp, keep bool) SelectionSet {
+	var items []Selection
+	var origIdx []int
+	for i, s := range ss.items {
+		if re.MatchString(b.Slice(s.Start(), s.End())) == keep {
+			items = append(items, s)
+			origIdx = append(origIdx, i)
+		}
+	}
+	if len(items) == 0 {
+		return FromRanges(nil, 0)
+	}
+	main := 0
+	for j, orig := range origIdx {
+		if orig >= ss.main {
+			main = j
+			break
+		}
+	}
+	return FromRanges(items, main)
+}
+
+// Merge combines overlapping or touching selections into forward ranges.
+func (ss SelectionSet) Merge() SelectionSet { return ss.merge(nil) }
+
+// MergeConsecutive merges overlapping/touching selections and selections
+// separated only by horizontal whitespace on the same line.
+func (ss SelectionSet) MergeConsecutive(b *buffer.Buffer) SelectionSet { return ss.merge(b) }
+
+func (ss SelectionSet) merge(b *buffer.Buffer) SelectionSet {
+	items := ss.All()
+	if len(items) <= 1 {
+		return ss.EnsureForward()
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Start() != items[j].Start() {
+			return items[i].Start() < items[j].Start()
+		}
+		return items[i].End() < items[j].End()
+	})
+	mainPos := ss.Main().Start()
+	out := []Selection{{Anchor: items[0].Start(), Head: items[0].End()}}
+	for _, s := range items[1:] {
+		last := out[len(out)-1]
+		join := s.Start() <= last.End()
+		if b != nil && !join {
+			l1, _ := b.LineCol(last.End())
+			l2, _ := b.LineCol(s.Start())
+			if l1 == l2 {
+				gap := b.Slice(last.End(), s.Start())
+				join = true
+				for _, r := range gap {
+					if r != ' ' && r != '\t' {
+						join = false
+						break
+					}
+				}
+			}
+		}
+		if join {
+			if s.End() > last.End() {
+				last.Head = s.End()
+			}
+			out[len(out)-1] = last
+			continue
+		}
+		out = append(out, Selection{Anchor: s.Start(), Head: s.End()})
+	}
+	// Keep the main selection pointing at the group containing the old main.
+	main := len(out) - 1
+	for i, s := range out {
+		if s.Start() <= mainPos && mainPos <= s.End() {
+			main = i
+			break
+		}
+		if s.Start() > mainPos {
+			main = i
+			break
+		}
+	}
+	return FromRanges(out, main)
 }
 
 // Translate maps byte offsets through a buffer edit transaction. Distinct

@@ -1,16 +1,13 @@
 package editor
 
 import (
-	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
-	"sort"
+	"strconv"
 	"strings"
 
 	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
 	"kakuzo/internal/term"
 )
 
@@ -79,15 +76,10 @@ func (e *Editor) handleWinKey(k term.Key) bool {
 // ---------- T32: :vs / :hs ----------
 
 func (e *Editor) splitOpen(arg string, force bool, dir byte) {
-	path := strings.TrimSpace(arg)
+	path := expandTilde(strings.TrimSpace(arg))
 	if path == "" {
 		e.setError("usage: :vs <path>")
 		return
-	}
-	if strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			path = filepath.Join(home, path[2:])
-		}
 	}
 	if e.buf.Dirty() && !force {
 		e.setError("no write since last change (use !)")
@@ -102,6 +94,7 @@ func (e *Editor) splitOpen(arg string, force bool, dir byte) {
 		b = buffer.New("")
 		b.SetPath(path)
 	}
+	e.ensureBuffer(b)
 	e.splitWindow(dir, b)
 }
 
@@ -109,155 +102,13 @@ func (e *Editor) splitOpen(arg string, force bool, dir byte) {
 
 func fuzzyMatch(query, name string) bool {
 	q := []rune(strings.ToLower(query))
-	n := []rune(strings.ToLower(name))
 	i := 0
-	for _, r := range n {
+	for _, r := range strings.ToLower(name) {
 		if i < len(q) && q[i] == r {
 			i++
 		}
 	}
 	return i == len(q)
-}
-
-func (e *Editor) startPicker() {
-	var files []string
-	_ = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if name != "." && strings.HasPrefix(name, ".") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasPrefix(name, ".") || len(files) >= 500 {
-			return nil
-		}
-		files = append(files, strings.TrimPrefix(path, "./"))
-		return nil
-	})
-	sort.Strings(files)
-	e.pickerFiles = files
-	e.pickerQuery = ""
-	e.pickerSel = 0
-	e.pickerActive = true
-	e.updatePickerPopup()
-}
-
-func (e *Editor) filteredPickerFiles() []string {
-	var out []string
-	for _, f := range e.pickerFiles {
-		if fuzzyMatch(e.pickerQuery, f) {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-func (e *Editor) updatePickerPopup() {
-	files := e.filteredPickerFiles()
-	if e.pickerSel >= len(files) {
-		e.pickerSel = len(files) - 1
-	}
-	if e.pickerSel < 0 {
-		e.pickerSel = 0
-	}
-	lines := make([]string, 0, len(files))
-	for i, f := range files {
-		marker := "  "
-		if i == e.pickerSel {
-			marker = "> "
-		}
-		lines = append(lines, marker+f)
-	}
-	e.popupTitle = "file: " + e.pickerQuery
-	e.popupLines = lines
-}
-
-func (e *Editor) closePicker() {
-	e.pickerActive = false
-	e.popupLines = nil
-	e.popupTitle = ""
-	e.message = ""
-}
-
-func (e *Editor) openPicked(path string, split byte) {
-	if e.buf.Dirty() {
-		e.setError("no write since last change (use :o!)")
-		return
-	}
-	b, err := buffer.Load(path)
-	if err != nil {
-		e.setError("open: " + err.Error())
-		return
-	}
-	e.saveActiveWindow()
-	if split != 0 {
-		e.splitWindow(split, b)
-		e.closePicker()
-		return
-	}
-	e.buf = b
-	e.sels = selection.New(0, 0)
-	e.scroll = 0
-	e.desiredCol = 0
-	e.activeWin.buf = b
-	e.activeWin.sels = e.sels
-	e.stopLSP()
-	e.startLSP()
-	e.closePicker()
-	e.setMessage("opened " + displayPath(path))
-}
-
-func (e *Editor) handlePickerKey(k term.Key) bool {
-	switch {
-	case k.Type == term.KeyEsc:
-		e.closePicker()
-		return true
-	case k.Type == term.KeyBackspace:
-		r := []rune(e.pickerQuery)
-		if len(r) > 0 {
-			e.pickerQuery = string(r[:len(r)-1])
-		}
-		e.pickerSel = 0
-		e.updatePickerPopup()
-		return true
-	case k.Type == term.KeyUp:
-		if e.pickerSel > 0 {
-			e.pickerSel--
-		}
-		e.updatePickerPopup()
-		return true
-	case k.Type == term.KeyDown:
-		if e.pickerSel+1 < len(e.filteredPickerFiles()) {
-			e.pickerSel++
-		}
-		e.updatePickerPopup()
-		return true
-	case k.Type == term.KeyEnter, k.IsCtrl('v'), k.IsCtrl('s'):
-		files := e.filteredPickerFiles()
-		if len(files) == 0 {
-			e.setError("no matching files")
-			return true
-		}
-		path := files[minInt(e.pickerSel, len(files)-1)]
-		split := byte(0)
-		if k.IsCtrl('v') {
-			split = 'v'
-		} else if k.IsCtrl('s') {
-			split = 'h'
-		}
-		e.openPicked(path, split)
-		return true
-	case k.Type == term.KeyRune && k.Mod == term.ModNone:
-		e.pickerQuery += string(k.Rune)
-		e.pickerSel = 0
-		e.updatePickerPopup()
-		return true
-	}
-	return false
 }
 
 // ---------- T35–T37: shell integration ----------
@@ -346,5 +197,5 @@ func (e *Editor) filterSelections(command string, outputOnly bool) {
 		return
 	}
 	e.applyEdits(edits, false)
-	e.setMessage("filtered " + itoaN(len(sel)) + " selection(s)")
+	e.setMessage("filtered " + strconv.Itoa(len(sel)) + " selection(s)")
 }

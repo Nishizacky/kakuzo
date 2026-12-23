@@ -1,7 +1,9 @@
 package selection
 
 import (
+	"math"
 	"unicode"
+	"unicode/utf8"
 
 	"kakuzo/internal/buffer"
 )
@@ -89,9 +91,9 @@ func AroundLine(b *buffer.Buffer, s Selection) Selection {
 // For quotes, paired quotes are found by scanning from the start of the line.
 func InnerPair(open, close rune) TextObject {
 	return func(b *buffer.Buffer, s Selection) Selection {
-		a, z, ok := findPair(b, s.Head, open, close)
+		a, z, ok := FindPair(b, s.Head, open, close)
 		if ok {
-			s.Anchor, s.Head = a+utf8len(open), z
+			s.Anchor, s.Head = a+utf8.RuneLen(open), z
 		}
 		return s
 	}
@@ -99,24 +101,11 @@ func InnerPair(open, close rune) TextObject {
 
 func AroundPair(open, close rune) TextObject {
 	return func(b *buffer.Buffer, s Selection) Selection {
-		a, z, ok := findPair(b, s.Head, open, close)
+		a, z, ok := FindPair(b, s.Head, open, close)
 		if ok {
-			s.Anchor, s.Head = a, z+utf8len(close)
+			s.Anchor, s.Head = a, z+utf8.RuneLen(close)
 		}
 		return s
-	}
-}
-
-func utf8len(r rune) int {
-	switch {
-	case r < 0x80:
-		return 1
-	case r < 0x800:
-		return 2
-	case r < 0x10000:
-		return 3
-	default:
-		return 4
 	}
 }
 
@@ -124,37 +113,30 @@ func utf8len(r rune) int {
 // pair whose span contains pos: [openPos, closePos), where closePos is the byte
 // offset of the closing delimiter.
 func FindPair(b *buffer.Buffer, pos int, open, close rune) (int, int, bool) {
-	type frame struct {
-		pos int
-	}
-	var stack []frame
+	var stack []int
 	bestStart, bestEnd := -1, -1
-	bestSpan := int(^uint(0) >> 1)
+	bestSpan := math.MaxInt
 
 	for p := 0; p < b.Len(); {
 		r, sz := b.RuneAt(p)
 		next := p + sz
 		switch {
 		case r == open:
-			stack = append(stack, frame{pos: p})
+			stack = append(stack, p)
 		case r == close && len(stack) > 0:
 			top := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if top.pos <= pos && next >= pos {
-				span := next - top.pos
+			if top <= pos && next >= pos {
+				span := next - top
 				if span < bestSpan {
 					bestSpan = span
-					bestStart, bestEnd = top.pos, p
+					bestStart, bestEnd = top, p
 				}
 			}
 		}
 		p = next
 	}
 	return bestStart, bestEnd, bestStart >= 0
-}
-
-func findPair(b *buffer.Buffer, pos int, open, close rune) (int, int, bool) {
-	return FindPair(b, pos, open, close)
 }
 
 var delimiterPairs = [][2]rune{
@@ -215,13 +197,13 @@ func MatchPair(b *buffer.Buffer, pos int) (openPos, closePos int, open, close ru
 // EnclosingPair finds the innermost pair that encloses pos (excluding its
 // delimiters). It returns the byte offsets of the opening and closing delimiters.
 func EnclosingPair(b *buffer.Buffer, pos int) (openPos, closePos int, open, close rune, ok bool) {
-	bestSpan := int(^uint(0) >> 1)
+	bestSpan := math.MaxInt
 	for _, p := range delimiterPairs {
 		a, z, found := FindPair(b, pos, p[0], p[1])
 		if !found {
 			continue
 		}
-		closeEnd := z + utf8len(p[1])
+		closeEnd := z + utf8.RuneLen(p[1])
 		if !(a < pos && pos < closeEnd) {
 			continue
 		}

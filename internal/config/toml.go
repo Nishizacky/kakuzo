@@ -60,7 +60,10 @@ func parseTOML(data []byte) (map[string]any, error) {
 	return root, nil
 }
 
-func stripComment(s string) string {
+// scanTopLevel calls visit for each byte outside quoted strings and stops
+// early when visit returns true. Backslash escapes are honoured inside
+// double-quoted strings, matching the supported TOML subset.
+func scanTopLevel(s string, visit func(i int, c byte) bool) {
 	quote := byte(0)
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -74,81 +77,62 @@ func stripComment(s string) string {
 		}
 		if c == '"' || c == '\'' {
 			quote = c
-		} else if c == '#' {
-			return s[:i]
+			continue
+		}
+		if visit(i, c) {
+			return
 		}
 	}
-	return s
+}
+
+func stripComment(s string) string {
+	end := len(s)
+	scanTopLevel(s, func(i int, c byte) bool {
+		if c == '#' {
+			end = i
+			return true
+		}
+		return false
+	})
+	return s[:end]
 }
 
 func findOutsideStrings(s string, target byte) int {
-	quote := byte(0)
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-			continue
+	found := -1
+	scanTopLevel(s, func(i int, c byte) bool {
+		if c == target {
+			found = i
+			return true
 		}
-		if c == '"' || c == '\'' {
-			quote = c
-		} else if c == target {
-			return i
-		}
-	}
-	return -1
+		return false
+	})
+	return found
 }
 
 func openBrackets(s string) int {
 	depth := 0
-	quote := byte(0)
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-			continue
-		}
+	scanTopLevel(s, func(_ int, c byte) bool {
 		switch c {
-		case '"', '\'':
-			quote = c
 		case '[':
 			depth++
 		case ']':
 			depth--
 		}
-	}
+		return false
+	})
 	return depth
 }
 
 func splitDotted(s string) []string {
 	var parts []string
 	start := 0
-	quote := byte(0)
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '"', '\'':
-			quote = c
-		case '.':
+	scanTopLevel(s, func(i int, c byte) bool {
+		if c == '.' {
 			parts = append(parts, s[start:i])
 			start = i + 1
 		}
-	}
+		return false
+	})
 	return append(parts, s[start:])
 }
 
@@ -206,22 +190,9 @@ func parseTOMLValue(s string) (any, error) {
 
 func splitArray(s string) []string {
 	var parts []string
-	start := 0
-	quote := byte(0)
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-			continue
-		}
+	start, depth := 0, 0
+	scanTopLevel(s, func(i int, c byte) bool {
 		switch c {
-		case '"', '\'':
-			quote = c
 		case '[':
 			depth++
 		case ']':
@@ -232,7 +203,8 @@ func splitArray(s string) []string {
 				start = i + 1
 			}
 		}
-	}
+		return false
+	})
 	parts = append(parts, s[start:])
 	var out []string
 	for _, p := range parts {

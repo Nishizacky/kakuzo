@@ -2,6 +2,7 @@ package editor
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -19,11 +20,7 @@ func (e *Editor) executeSelectRegex(pattern string) {
 	if pattern == "" {
 		return
 	}
-	re, err := compileSearch(pattern)
-	if err != nil {
-		e.setError("invalid regex: " + err.Error())
-		return
-	}
+	re := compileSearch(pattern)
 	sel := e.nonEmptySelections()
 	if len(sel) == 0 {
 		e.setError("no selections")
@@ -53,7 +50,7 @@ func (e *Editor) executeSelectRegex(pattern string) {
 	}
 	e.sels = selection.FromRanges(items, 0)
 	e.syncDesiredCol()
-	e.setMessage("selected " + itoaN(len(items)) + " match(es)")
+	e.setMessage("selected " + strconv.Itoa(len(items)) + " match(es)")
 }
 
 func (e *Editor) executeReplaceRegex(replacement string) {
@@ -68,7 +65,7 @@ func (e *Editor) executeReplaceRegex(replacement string) {
 		edits[i] = buffer.Edit{Start: s.Start(), End: s.End(), Text: replacement}
 	}
 	e.applyEdits(edits, false)
-	e.setMessage("replaced " + itoaN(len(sel)))
+	e.setMessage("replaced " + strconv.Itoa(len(sel)))
 	e.lastEdit = func(ed *Editor) {
 		next := ed.nonEmptySelections()
 		more := make([]buffer.Edit, len(next))
@@ -156,7 +153,7 @@ func (e *Editor) splitSelectionsByNewline() {
 				}
 				content += sz
 			}
-			end := minInt(s.End(), lineEnd)
+			end := min(s.End(), lineEnd)
 			if content < end {
 				items = append(items, selection.Selection{Anchor: content, Head: end})
 			}

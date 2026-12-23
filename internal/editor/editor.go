@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ const (
 	ModeSearch
 	ModeHelp
 	ModeMatch
+	ModeView
 )
 
 func (m Mode) String() string {
@@ -45,6 +47,8 @@ func (m Mode) String() string {
 		return "HELP"
 	case ModeMatch:
 		return "MATCH"
+	case ModeView:
+		return "VIEW"
 	default:
 		return "NORMAL"
 	}
@@ -72,31 +76,37 @@ type undoMeta struct {
 
 // Editor owns the buffer, selections, mode state, and UI renderer.
 type Editor struct {
-	buf           *buffer.Buffer
-	sels          selection.SelectionSet
-	mode          Mode
-	pending       string // pending chord prefix: g, f, t, F, T, r, i, a
-	cmdline       string
-	cmdKind       byte     // ':' or '/'
-	cmdCandidates []string // command-name candidates shown at the ':' prompt
-	cmdCandSel    int      // selected candidate index
-	countBuf      string   // numeric motion prefix (e.g. "12" in "12j")
-	message       string
-	msgError      bool
-	desiredCol    int
-	registers     map[rune][]string // named yank registers ('@' is the default)
-	register      rune              // pending register from a `"` prefix (0 = none)
-	scroll        int
-	helpTop       int // first help line shown by helpView (help-mode scroll offset)
-	size          term.Size
-	search        string
-	searchDir     int
-	quit          bool
-	mutated       bool             // set by applyEdits; used to leave visual mode after edits
-	lastEdit      func(*Editor)    // last insert-like edit, replayed by `.`
-	lastFind      selection.Motion // last f/t/F/T motion, replayed by `Alt-.`
-	typedBuf      string           // characters typed in the current insert, replayed by `.`
-	splitMode     bool             // true when the regex prompt came from `S` rather than `s`
+	buf             *buffer.Buffer
+	sels            selection.SelectionSet
+	mode            Mode
+	pending         string // pending chord prefix: g, f, t, F, T, r, i, a
+	cmdline         string
+	cmdKind         byte     // ':' or '/'
+	cmdCandidates   []string // command-name candidates shown at the ':' prompt
+	cmdCandSel      int      // selected candidate index
+	countBuf        string   // numeric motion prefix (e.g. "12" in "12j")
+	lastCount       int      // count consumed by the current key press (0 = none)
+	message         string
+	msgError        bool
+	desiredCol      int
+	registers       map[rune][]string // named yank registers ('@' is the default)
+	register        rune              // pending register from a `"` prefix (0 = none)
+	scroll          int
+	helpTop         int // first help line shown by helpView (help-mode scroll offset)
+	size            term.Size
+	search          string
+	searchDir       int
+	quit            bool
+	mutated         bool              // set by applyEdits; used to leave visual mode after edits
+	lastEdit        func(*Editor)     // last insert-like edit, replayed by `.`
+	lastFind        selection.Motion  // last f/t/F/T motion, replayed by `Alt-.`
+	typedBuf        string            // characters typed in the current insert, replayed by `.`
+	splitMode       bool              // true when the regex prompt came from `S` rather than `s`
+	viewSticky      bool              // true for sticky view mode (Z)
+	promptHist      map[byte][]string // per-prompt-kind input history ('/' '?' ':' etc.)
+	promptHistIdx   int               // selected history entry when browsing (-1 = live input)
+	lastPickerKind  string            // reopenable picker kind for last_picker
+	lastPickerItems []pickerItem
 
 	// Macros (T23) and jumplist (T24).
 	macros       map[rune][]term.Key
@@ -112,36 +122,52 @@ type Editor struct {
 	labelBuf    string
 	labelActive bool
 
-	// Window tree (T30/T31).
+	// Window tree (T30/T31) and open-buffer list (Phase 4).
 	wins       []*Window
 	activeWin  *Window
 	root       *winNode
 	winPending bool
 	winChord   string
+	buffers    []*buffer.Buffer
+	bufferIdx  int
 
-	// Popups, file picker and shell output (T34–T37).
+	// Popups, pickers and shell output (T34–T37, Helix pickers).
 	popupTitle   string
 	popupLines   []string
 	pickerActive bool
 	pickerQuery  string
-	pickerFiles  []string
+	pickerKind   string
+	pickerItems  []pickerItem
 	pickerSel    int
 
 	// LSP integration (initialized by Run when a server is available).
-	lspMu       sync.Mutex
-	lspClient   lspClient
-	lspVersion  int
-	lspStatus   string
-	lspDiags    map[int]string
-	completions []lsp.CompletionItem
-	compSel     int
-	lspDirty    bool
-	lspChangeAt time.Time
-	lspResultCh chan lspResult
-	cfg         config.Config
+	lspMu             sync.Mutex
+	lspClient         lspClient
+	lspVersion        int
+	lspStatus         string
+	lspDiags          map[int]string
+	lspDiagList       []lsp.Diagnostic
+	lspWorkspaceDiags map[string][]lsp.Diagnostic
+	completions       []lsp.CompletionItem
+	compSel           int
+	lspDirty          bool
+	lspChangeAt       time.Time
+	lspResultCh       chan lspResult
+	cfg               config.Config
 
 	bindings    map[Mode][]keyBinding
 	bindPending []term.Key
+}
+
+// newEditor wires a buffer and config into a ready-to-use editor.
+func newEditor(b *buffer.Buffer, cfg config.Config) *Editor {
+	e := &Editor{
+		buf: b, sels: selection.New(0, 0), searchDir: 1,
+		cfg: cfg, bindings: compileBindings(cfg),
+		buffers: []*buffer.Buffer{b},
+	}
+	e.initWindows()
+	return e
 }
 
 // New opens path (or an empty buffer when path is empty).
@@ -161,34 +187,17 @@ func New(path string) (*Editor, error) {
 	} else {
 		b = buffer.New("")
 	}
-	cfg := config.Load()
-	e := &Editor{
-		buf: b, sels: selection.New(0, 0), desiredCol: 0, searchDir: 1,
-		cfg: cfg, bindings: compileBindings(cfg),
-	}
-	e.initWindows()
-	return e, nil
+	return newEditor(b, config.Load()), nil
 }
 
 // NewBuffer creates an editor over in-memory text (useful for tests).
 func NewBuffer(text string) *Editor {
-	cfg := config.Load()
-	e := &Editor{
-		buf: buffer.New(text), sels: selection.New(0, 0), searchDir: 1,
-		cfg: cfg, bindings: compileBindings(cfg),
-	}
-	e.initWindows()
-	return e
+	return newEditor(buffer.New(text), config.Load())
 }
 
 // NewWithConfig creates an editor with an explicit config (useful for tests).
 func NewWithConfig(text string, cfg config.Config) *Editor {
-	e := &Editor{
-		buf: buffer.New(text), sels: selection.New(0, 0), searchDir: 1,
-		cfg: cfg, bindings: compileBindings(cfg),
-	}
-	e.initWindows()
-	return e
+	return newEditor(buffer.New(text), cfg)
 }
 
 func (e *Editor) Buffer() *buffer.Buffer             { return e.buf }
@@ -207,7 +216,48 @@ func (e *Editor) setError(msg string) {
 	e.msgError = true
 }
 
-func (e *Editor) clearCount() { e.countBuf = "" }
+func (e *Editor) clearCount() {
+	e.countBuf = ""
+	e.lastCount = 0
+}
+
+// takeCount consumes the numeric prefix once per key press and remembers it
+// for the command dispatched by that key. All built-in keys and named actions
+// read the same value through countArg, so counts work for custom bindings too.
+func (e *Editor) takeCount() int {
+	if e.countBuf != "" {
+		e.lastCount = e.count()
+		e.countBuf = ""
+	}
+	return e.countArg()
+}
+
+// countArg returns the count for the currently executing command (1 by default).
+func (e *Editor) countArg() int {
+	if e.lastCount > 0 {
+		return e.lastCount
+	}
+	return 1
+}
+
+// setMode transitions between modes, clearing one-shot key state and binding
+// prefixes so a pending chord never leaks into the next mode.
+func (e *Editor) setMode(m Mode) {
+	if e.mode == m {
+		return
+	}
+	e.mode = m
+	e.bindPending = nil
+	e.pending = ""
+	e.clearCount()
+	if m != ModeView {
+		e.viewSticky = false
+	}
+	if m == ModeInsert {
+		e.typedBuf = ""
+		e.completions = nil
+	}
+}
 
 // takeRegister returns the pending register (default '@') and consumes the
 // one-shot prefix.
@@ -277,8 +327,7 @@ func (e *Editor) pushDigit(r rune) {
 }
 
 func (e *Editor) syncDesiredCol() {
-	line, col := e.buf.LineCol(e.sels.Main().Head)
-	_ = line
+	_, col := e.buf.LineCol(e.sels.Main().Head)
 	e.desiredCol = col
 }
 
@@ -306,10 +355,7 @@ func (e *Editor) applyObject(obj selection.TextObject) {
 
 // View builds the current render snapshot.
 func (e *Editor) View(size term.Size) ui.View {
-	contentH := size.Rows - 2
-	if contentH < 1 {
-		contentH = 1
-	}
+	contentH := visibleHeight(size)
 	main := e.sels.Main()
 	line, col := e.buf.LineCol(main.Head)
 	if line < e.scroll {
@@ -389,10 +435,17 @@ func (e *Editor) View(size term.Size) ui.View {
 	}
 	if e.mode == ModeCommand {
 		prefix := ":"
-		if e.cmdKind == '!' {
+		switch e.cmdKind {
+		case '!':
 			prefix = "!"
-		} else if e.cmdKind == '|' {
+		case 'A':
+			prefix = "Alt-!"
+		case '|':
 			prefix = "|"
+		case 'T':
+			prefix = "|>"
+		case 'K':
+			prefix = "$"
 		}
 		v.Prompt = prefix + e.cmdline
 	} else if e.mode == ModeSearch {
@@ -412,6 +465,9 @@ func (e *Editor) View(size term.Size) ui.View {
 	if e.mode == ModeMatch {
 		v.Message = "mm jump | mi ma inner/around | ms md mr surround"
 	}
+	if e.mode == ModeView {
+		v.Message = "VIEW: z/c center t top b bottom m middle j/k scroll PgUp/PgDn page Esc exit"
+	}
 	if len(e.wins) > 1 {
 		rects := map[*Window]ui.Rect{}
 		layoutWindows(e.root, ui.Rect{X: 0, Y: 0, W: size.Cols, H: contentH}, rects)
@@ -422,7 +478,7 @@ func (e *Editor) View(size term.Size) ui.View {
 			}
 			v.Panes = append(v.Panes, e.paneFor(win, r, e.cfg.Highlight))
 		}
-		v.Path += " [" + itoaN(e.indexOfWindow(e.activeWin)+1) + "/" + itoaN(len(e.wins)) + "]"
+		v.Path += " [" + strconv.Itoa(e.indexOfWindow(e.activeWin)+1) + "/" + strconv.Itoa(len(e.wins)) + "]"
 	}
 	return v
 }

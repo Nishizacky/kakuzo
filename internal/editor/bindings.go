@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"kakuzo/internal/config"
-	"kakuzo/internal/selection"
 	"kakuzo/internal/term"
 )
 
@@ -30,13 +29,15 @@ func modeName(m Mode) string {
 		return "help"
 	case ModeMatch:
 		return "match"
+	case ModeView:
+		return "view"
 	default:
 		return "normal"
 	}
 }
 
 func allModes() []Mode {
-	return []Mode{ModeNormal, ModeVisual, ModeInsert, ModeCommand, ModeSearch, ModeHelp, ModeMatch}
+	return []Mode{ModeNormal, ModeVisual, ModeInsert, ModeCommand, ModeSearch, ModeHelp, ModeMatch, ModeView}
 }
 
 // compileBindings turns config key strings into decoded key sequences per mode.
@@ -240,86 +241,8 @@ func (e *Editor) handleBinding(mode Mode, k term.Key) bool {
 
 func (e *Editor) passThrough(mode Mode, keys []term.Key) {
 	for _, k := range keys {
-		switch mode {
-		case ModeInsert:
-			e.insertKeyRaw(k)
-		case ModeCommand, ModeSearch:
-			e.promptKeyRaw(k)
-		case ModeHelp:
-			e.helpKeyRaw(k)
-		case ModeVisual:
-			e.visualKeyRaw(k)
-		default:
-			e.normalKeyRaw(k)
-		}
+		e.dispatchModeKey(mode, k)
 	}
-}
-
-func (e *Editor) runAction(name string) {
-	if fn, ok := keyActions[name]; ok {
-		fn(e)
-		return
-	}
-	e.setError("unknown keybinding action: " + name)
-}
-
-var keyActions = map[string]func(*Editor){
-	"normal":            (*Editor).exitInsert,
-	"visual":            func(e *Editor) { e.mode = ModeVisual; e.pending = "" },
-	"quit":              func(e *Editor) { e.executeCommand("q") },
-	"quit!":             func(e *Editor) { e.executeCommand("q!") },
-	"save":              func(e *Editor) { e.executeCommand("w") },
-	"save-quit":         func(e *Editor) { e.executeCommand("wq") },
-	"help":              func(e *Editor) { e.executeCommand("help") },
-	"command":           func(e *Editor) { e.startPrompt(':') },
-	"search":            func(e *Editor) { e.startPrompt('/') },
-	"search-backward":   func(e *Editor) { e.startPrompt('?') },
-	"undo":              (*Editor).undo,
-	"redo":              (*Editor).redo,
-	"repeat":            (*Editor).repeatLastEdit,
-	"delete":            func(e *Editor) { e.deleteSelections() },
-	"change":            (*Editor).changeSelections,
-	"yank":              (*Editor).yankSelections,
-	"paste":             func(e *Editor) { e.pasteSelections(true) },
-	"paste-before":      func(e *Editor) { e.pasteSelections(false) },
-	"collapse":          func(e *Editor) { e.sels = e.sels.Collapse(); e.syncDesiredCol() },
-	"flip":              func(e *Editor) { e.sels = e.sels.Flip() },
-	"select-line":       func(e *Editor) { e.selectLines(false, e.count()) },
-	"select-all":        func(e *Editor) { e.sels = selection.SelectAll(e.buf); e.syncDesiredCol() },
-	"split":             (*Editor).splitSelections,
-	"select-matches":    (*Editor).selectMatchesAndSearch,
-	"copy-next-match":   (*Editor).copyToNextMatch,
-	"find-next":         func(e *Editor) { e.findNext(1) },
-	"find-prev":         func(e *Editor) { e.findNext(-1) },
-	"insert":            func(e *Editor) { e.insertAtSelections(false) },
-	"append":            func(e *Editor) { e.insertAtSelections(true) },
-	"insert-line-start": (*Editor).insertLineStart,
-	"insert-line-end": func(e *Editor) {
-		e.sels = e.sels.Map(func(s selection.Selection) selection.Selection {
-			line, _ := e.buf.LineCol(s.Head)
-			pos := e.buf.LineEnd(line)
-			return selection.Selection{Anchor: pos, Head: pos}
-		})
-		e.syncDesiredCol()
-		e.mode = ModeInsert
-	},
-	"open-line-below": func(e *Editor) { e.openLine(true) },
-	"open-line-above": func(e *Editor) { e.openLine(false) },
-	"completion":      (*Editor).requestCompletion,
-	"definition":      (*Editor).requestDefinition,
-	"hover":           (*Editor).requestHover,
-	"references":      (*Editor).requestReferences,
-	"format":          func(e *Editor) { e.executeCommand("format") },
-	"left":            func(e *Editor) { e.applyMotion(selection.CharLeft, 1, true) },
-	"right":           func(e *Editor) { e.applyMotion(selection.CharRight, 1, true) },
-	"up":              func(e *Editor) { e.applyMotion(selection.LineUp(e.desiredCol), 1, false) },
-	"down":            func(e *Editor) { e.applyMotion(selection.LineDown(e.desiredCol), 1, false) },
-	"word-next":       func(e *Editor) { e.repeatMotion(selection.NextWord(false), 1, true) },
-	"word-prev":       func(e *Editor) { e.repeatMotion(selection.PrevWord(false), 1, true) },
-	"line-start":      func(e *Editor) { e.applyMotion(selection.LineStart, 1, true) },
-	"line-end":        func(e *Editor) { e.applyMotion(selection.LineEnd, 1, true) },
-	"file-start":      func(e *Editor) { e.applyMotion(selection.FileStart, 1, true) },
-	"file-end":        func(e *Editor) { e.applyMotion(selection.FileEnd, 1, true) },
 }
 
 func (e *Editor) exitInsert() {
@@ -341,9 +264,9 @@ func (e *Editor) startRegexPrompt(split bool) {
 
 func (e *Editor) startPrompt(kind byte) {
 	if kind == '/' || kind == '?' || kind == 's' || kind == 'r' {
-		e.mode = ModeSearch
+		e.setMode(ModeSearch)
 	} else {
-		e.mode = ModeCommand
+		e.setMode(ModeCommand)
 	}
 	e.clearRegister()
 	e.cmdKind = kind
@@ -354,6 +277,7 @@ func (e *Editor) startPrompt(kind byte) {
 	}
 	e.cmdline = ""
 	e.completions = nil
+	e.promptHistIdx = -1
 	// The ':' prompt shows a menu of matching command names as you type.
 	e.cmdCandidates = nil
 	e.cmdCandSel = 0

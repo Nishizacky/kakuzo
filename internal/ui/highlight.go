@@ -41,11 +41,11 @@ const (
 	StyleGutterCurrent
 	StyleSel
 	StyleSelMain
-	StyleCursor       // block cursor (normal mode)
-	StyleCursorMain   // main block cursor
-	StyleCursorBar    // bar cursor (insert mode)
+	StyleCursor     // block cursor (normal mode)
+	StyleCursorMain // main block cursor
+	StyleCursorBar  // bar cursor (insert mode)
 	StyleCursorBarMain
-	StyleCursorSelect    // underline + bar cursor (visual/select mode)
+	StyleCursorSelect // underline + bar cursor (visual/select mode)
 	StyleCursorSelectMain
 	StyleStatus
 	StyleStatusInfo // status text after the mode badge: fixed, unobtrusive colors

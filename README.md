@@ -98,46 +98,59 @@ backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
 
 ### Keymap
 
-| Keys | Action |
+Every key below maps to a named Helix-style static command (shown in parentheses).
+You can rebind any of those names in `config.toml`, run them at the `:` prompt,
+or pick them from the `command_palette`.
+
+| Keys | Helix command / Action |
 | --- | --- |
 | Goto/navigation motions | plain cursor movement in normal mode; extend selection in visual mode |
-| `h j k l`, arrows | character / visual line (keeps desired column) |
+| `h j k l`, arrows | `move_char_left`, `move_char_right`, `move_line_up`, `move_line_down` (keeps desired column) |
 | `[n]<motion>` | repeat a motion `n` times (`2w`, `3e`, `2b`, `12j`, `5l`, `2x`) |
-| `w b e`, `W B E` | next/previous word start, word end, WORD equivalents — extend selection in both modes |
-| `0 $`, `Home End` | line start / line end |
-| `gg`, `ge`, `G` | file start, file end, file end |
-| `H`, `L` | screen top / screen bottom |
-| `f t F T <char>` | find character (forward/backward, inclusive/exclusive) |
-| `x`, `X`, `%` | select whole lines, only the current line, whole file |
-| `;`, `Alt-;` | collapse to cursors, flip selection direction |
-| `v` | visual selection mode (`v` or `Esc` to leave; editing returns to normal) |
-| `gs`, `gC`, `*` | split into characters, copy to next match, select all matches |
-| `s<regex>`, `S<regex>` | select matches inside selections / split at matches |
-| `Alt-r` | replace all selections with literal text (one undo step) |
-| `&`, `Alt-s` | align selections / split selections at newlines |
-| `C`, `Alt-C`, `,`, `Alt-,` | duplicate to next/previous suitable line, drop main selection |
-| `)`, `(`, `Alt-)`, `Alt-(` | rotate main selection / rotate selection contents |
-| `~`, `` ` ``, `` Alt-` `` | toggle / lowercase / uppercase selection text |
-| `/pattern`, `?pattern`, `n`, `N` | forward/backward regex search, next/previous match |
+| `w b e`, `W B E` | `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_prev_word_end` — extend selection in both modes |
+| `0 $`, `Home End` | `goto_line_start`, `goto_line_end` |
+| `gg`, `ge`, `G` | `goto_file_start`, `goto_last_line`/`goto_file_end`; `G` with a count is `goto_line` |
+| `g` mode | `gt`/`gc`/`gb` window top/center/bottom, `gy`/`gi` type-def/implementation, `gn`/`gp` next/prev buffer, `g|` column (with count), `g` goto helpers |
+| `H`, `M`, `L` | `goto_window_top`, `goto_window_center`, `goto_window_bottom` |
+| `PgUp`, `PgDn`, `Ctrl-b`, `Ctrl-f` | `page_up`, `page_down` (full page); `Ctrl-u`/`Ctrl-d` half page (`page_cursor_half_up/down`) |
+| `z`, `Z` | view mode: `z`/`c` center, `t` top, `b` bottom, `m` middle, `j`/`k` scroll, `Esc` exit (`Z` sticky) |
+| `[`/`]` mode | `]d`/`[d` next/previous diagnostic, `]D`/`[D` last/first diagnostic, `]p`/`[p` next/previous paragraph, `]Space`/`[Space` newline below/above |
+| `f t F T <char>` | `find_next_char`, `find_till_char`, `find_prev_char`, `till_prev_char` |
+| `x`, `X`, `%` | `select_line`, `select_current_line`, `select_all` |
+| `;`, `Alt-;` | `collapse_selection`, `flip_selections` |
+| `v` | `visual` selection mode (`v` or `Esc` to leave; editing returns to normal) |
+| `gs`, `gC`, `*` | `split`, `copy_next_match`, `search_selection` |
+| `s<regex>`, `S<regex>` | `select_regex`, `split_selection` |
+| `Alt-r` | `replace` all selections with literal text (one undo step) |
+| `&`, `Alt-s` | `align_selections`, `split_selection_on_newline` |
+| `C`, `Alt-C`, `,`, `Alt-,` | `copy_selection_on_next_line`, `copy_selection_on_prev_line`, `remove_main_selection` |
+| `)`, `(`, `Alt-)`, `Alt-(` | `rotate_main_selection`, rotate selection contents |
+| `~`, `` ` ``, `` Alt-` `` | `switch_case`, `switch_to_lowercase`, `switch_to_uppercase` |
+| `/pattern`, `?pattern`, `n`, `N` | `search`, `rsearch`, `search_next`, `search_prev` (visual mode: `extend_search_next` / `extend_search_prev`) |
 | `vi<obj>`, `va<obj>` | inner / around text object (`w W l ( { [ < " ' \``) |
 | `i`, `a`, `I`, `A` | insert at selection start/end, first non-space, line end |
-| Insert-mode caret moves | arrows, `Home`/`End`, `PgUp`/`PgDn` move the caret without leaving insert (nano-style); `Ctrl-a`/`Ctrl-e` line start/end, `Ctrl-Home`/`Ctrl-End` file start/end, `Ctrl-`/`Alt-`arrows by word |
-| `o`, `O` | open a line below / above |
-| `d`, `c`, `y`, `p`, `P` | delete, change, yank, paste after/before (delete/change auto-yank) |
-| `Alt-d`, `Alt-c` | delete / change without updating the yank register |
-| `"a y`, `"a p` | yank into / paste from a named register (`@` default, `/` search) |
-| `Space y`, `Space p` | copy yanks to / paste from the system clipboard |
-| `r<char>`, `R` | replace with a character / with yanked text |
-| `J`, `>`, `<` | join lines, indent, dedent |
-| `u`, `U`, `.`, `Alt-.` | undo, redo, repeat last insert, repeat last find |
-| `Ctrl-a`, `Ctrl-x`, `"#` | increment/decrement numbers; `"#` gives 1, 2, 3, ... |
-| `Q`, `q` | record / replay a macro |
+| `Insert-mode caret moves` | arrows, `Home`/`End`, `PgUp`/`PgDn` move the caret without leaving insert (nano-style); `Ctrl-a`/`Ctrl-e` line start/end, `Ctrl-Home`/`Ctrl-End` file start/end, `Ctrl-`/`Alt-`arrows by word |
+| Insert-mode edits | `Ctrl-x` completion, `Ctrl-r<char>` insert register, `Ctrl-w`/`Alt-Backspace` delete word backward, `Alt-d`/`Alt-Delete` delete word forward, `Ctrl-u`/`Ctrl-k` kill to line start/end, `Ctrl-d` delete char forward, `Ctrl-j` newline, `Ctrl-s` commit undo checkpoint |
+| `o`, `O` | `open_line_below`, `open_line_above` |
+| `d`, `c`, `y`, `p`, `P` | `delete_selection`, `change_selection`, `yank`, `paste_after`, `paste_before` (delete/change auto-yank) |
+| `Alt-d`, `Alt-c` | `delete_selection_noyank`, `change_selection_noyank` |
+| `"a y`, `"a p`, `Space y`, `Space p` | named register / system clipboard yank and paste |
+| `r<char>`, `R` | `replace` with a character / `replace_with_yanked` |
+| `J`, `>`, `<` | `join_selections`, `indent`, `unindent` |
+| `Ctrl-a`, `Ctrl-x` | `increment`, `decrement` numbers (`"#` gives 1, 2, 3, ...) |
+| `u`, `U`, `.`, `Alt-.` | `undo`, `redo`, `repeat`, repeat last find |
+| `Q`, `q` | `record_macro`, `replay_macro` |
 | `Ctrl-s`, `Ctrl-o`, `Ctrl-i`, `gw` | save a jump, older/newer jump, label jump |
 | `m` | match mode: `mm` jump, `mi`/`ma` inner/around, `ms`/`md`/`mr` surround |
-| `Ctrl+c` | comment / uncomment selected lines |
-| `Ctrl-w` | split-window menu: `nv ns s v h j k l w q o HJKL t` |
-| `Space f` | fuzzy file picker (`Ctrl-v` / `Ctrl-s` open in a split) |
-| `:sh`, `!`, `Alt-!`, `\|`, `Alt-\|` | shell output, insert output, filter selections |
+| `Ctrl+c` | `toggle_comments` on selected lines |
+| `Ctrl-w` | split-window menu: `nv ns s v h j k l w q o HJKL t`; actions `jump_view_*`, `swap_view_*`, `rotate_view`, `transpose_view` |
+| `Space` mode | `f`/`F` file picker, `b` buffer picker, `j` jumplist picker, `k` hover, `s`/`S` document/workspace symbol picker, `d`/`D` diagnostics pickers, `r` rename, `a` code action, `h` select references, `'` last picker, `c`/`C` line/block comments, `p`/`P`/`y`/`Y`/`R` clipboard ops, `/` global search, `?` command palette |
+| `Space f` | `file_picker` (`Ctrl-v` / `Ctrl-s` open in a split) |
+| `_`, `Alt-x`, `Alt-J`, `K`, `Alt-K` | `trim_selections`, `shrink_to_line_bounds`, `join_selections_space`, `keep_selections`, `remove_selections` |
+| `=`, `Alt-|` | `format_selections`, `shell_pipe_to` |
+| `]`/`[` | diagnostics/paragraph/newline unimpaired motions (see `F1` help) |
+| Picker keys | `Up`/`Down`, `Ctrl-p`/`Ctrl-n`, `Shift-Tab`, `PgUp`/`PgDn`, `Ctrl-u`/`Ctrl-d`, `Home`/`End`, `Enter`, `Esc`/`Ctrl-c` |
+| `:sh`, `!`, `Alt-!`, `\|`, `Alt-\|` | `shell_insert_output`, `shell_append_output`, `shell_pipe`, `shell_pipe_to` (`Alt-\|`) |
 | `F1`, `:help` | open help; `j/k`/arrows or `PgUp`/`PgDn` scroll, `gg`/`G` or `Home`/`End` jump, `?`/`q`/`Enter`/`Esc` close |
 | `Esc`, `Ctrl+q` | close prompt, quit |
 
@@ -146,11 +159,26 @@ backward regex search, or `Ctrl+q` to quit. `Ctrl+c` toggles comments.
 `:w [path]`, `:w!`, `:o [!] <path>` (alias `:open`), `:q`, `:q!`,
 `:wq` / `:write-quit`, `:vs [!] <path>`, `:hs [!] <path>`, `:sh <cmd>`,
 `:insert-output <cmd>`, `:append-output <cmd>`, `:pipe <cmd>`,
-`:pipe-to <cmd>`, `:format`, `:rename <name>`, `:help`.
+`:pipe-to <cmd>`, `:format`, `:rename <name>`, `:help`,
+`:global-search <pattern>`, `:keep-selections <regex>`,
+`:remove-selections <regex>`, `:merge-selections`,
+`:merge-consecutive-selections`, `:workspace-symbol <query>`,
+`:bn`, `:bp`, `:buffers`, `:command-palette`,
+`:select-textobject-inner <obj>`, `:select-textobject-around <obj>`,
+`:surround-add <char>`, `:surround-delete <char>`,
+`:surround-replace <from><to>`.
 
-Typing `:` opens a command prompt with a menu of matching commands. The list
+Typing `:` opens a command prompt with a menu of matching commands (typable
+commands plus every Helix-style static command from the registry). The list
 narrows as you type; use `Up`/`Down` to pick an entry and `Tab` to complete it
-(and add a space for arguments), then `Enter` to run it.
+(and add a space for arguments), then `Enter` to run it. The prompt also keeps
+per-kind history (`Ctrl-p`/`Ctrl-n` or `Up`/`Down` when no candidates are
+shown) and word/line editing (`Ctrl-a`/`Ctrl-e`, `Ctrl-w`, `Ctrl-u`, `Ctrl-k`).
+The full list of static commands and their descriptions is shown in `F1` help.
+
+Helix compatibility covers the commands in the upstream keymap except
+tree-sitter-dependent syntactic motions/objects (kz has no tree-sitter
+dependency) and DAP/debugging; those names simply are not registered.
 
 ## Built-in LSP
 
@@ -166,9 +194,13 @@ executable is on `PATH`:
 | `.c`, `.h`, `.cpp`, `.hpp` | `clangd` |
 | `.lua`, `.sh`, `.json` | `lua-language-server`, `bash-language-server`, `vscode-json-languageserver` |
 
-Features: diagnostics, completions, hover, goto definition, references, rename,
-and formatting. JSON-RPC 2.0 framing is implemented in-tree; requests run
-asynchronously so typing never blocks on the server.
+Features: diagnostics, completions, hover, goto definition/declaration/type
+definition/implementation, references, code actions, signature help, workspace
+symbols, rename, and document/range formatting. JSON-RPC 2.0 framing is
+implemented in-tree; requests run asynchronously so typing never blocks on the
+server. Static commands such as `goto_definition`, `code_action`,
+`rename_symbol`, `format_selections`, `workspace_symbol_picker` and
+`diagnostics_picker` expose these features from keybindings, `:` and `F1`.
 
 ## Configuration
 
@@ -221,14 +253,24 @@ Sequences are plain runes plus named keys in angle brackets: `<esc>`,
 on Kitty/CSI-style terminals; set `alt_esc = true` for terminals that send
 ESC + printable rune (macOS Option-as-Alt).
 
-Actions: `normal`, `visual`, `quit`, `quit!`, `save`, `save-quit`, `help`,
-`command`, `search`, `search-backward`, `undo`, `redo`, `repeat`, `delete`,
-`change`, `yank`, `paste`, `paste-before`, `collapse`, `flip`, `select-line`,
-`select-all`, `split`, `select-matches`, `copy-next-match`, `find-next`,
-`find-prev`, `insert`, `append`, `insert-line-start`, `insert-line-end`,
-`open-line-below`, `open-line-above`, `completion`, `definition`, `hover`,
-`references`, `format`, `left`, `right`, `up`, `down`, `word-next`,
-`word-prev`, `line-start`, `line-end`, `file-start`, `file-end`.
+Actions: every Helix-style static command in the registry (see `F1` help),
+for example `move_char_left`, `move_char_right`, `move_line_up`,
+`move_line_down`, `move_next_word_start`, `move_prev_word_start`,
+`goto_line_start`, `goto_file_start`, `goto_window_center`, `select_all`,
+`collapse_selection`, `delete_selection`, `delete_selection_noyank`,
+`change_selection`, `yank`, `paste_after`, `paste_before`, `indent`,
+`unindent`, `join_selections`, `toggle_comments`, `select_regex`,
+`split_selection`, `keep_selections`, `merge_selections`, `global_search`,
+`buffer_next`, `buffer_picker`, `command_palette`, `goto_definition`,
+`goto_reference`, `code_action`, `rename_symbol`, `format_selections`,
+`diagnostics_picker`, `symbol_picker`,
+`select_references_to_symbol_under_cursor`, `goto_line`,
+`goto_first_nonwhitespace`, `trim_selections`, `join_selections_space`,
+`shell_pipe_to`, `shell_keep_pipe`, `align_view_center`,
+`select_textobject_inner`, `surround_add`, `jump_view_left`,
+`goto_next_diag`. The original short kz action names (`normal`, `visual`,
+`quit`, `save`, `undo`, `redo`, `definition`, `format`, `left`, `right`,
+`word-next`, ...) remain supported as aliases.
 
 Set `KZ_NO_LSP=1` to disable LSP for a session.
 
