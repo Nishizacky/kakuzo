@@ -41,11 +41,13 @@ const (
 	StyleGutterCurrent
 	StyleSel
 	StyleSelMain
+	StyleSelEOL     // selection crossing a newline: reverse marker, no underline
+	StyleSelMainEOL // main selection crossing a newline
 	StyleCursor     // block cursor (normal mode)
 	StyleCursorMain // main block cursor
 	StyleCursorBar  // bar cursor (insert mode)
 	StyleCursorBarMain
-	StyleCursorSelect // underline + bar cursor (visual/select mode)
+	StyleCursorSelect // reverse + bar cursor (visual/select mode)
 	StyleCursorSelectMain
 	StyleStatus
 	StyleStatusInfo // status text after the mode badge: fixed, unobtrusive colors
@@ -117,18 +119,22 @@ func sgr(s Style) string {
 		return "\x1b[4m" // underline
 	case StyleSelMain:
 		return "\x1b[1;4m" // bold underline
+	case StyleSelEOL:
+		return "\x1b[7m" // reverse marker: selection crosses a newline
+	case StyleSelMainEOL:
+		return "\x1b[1;7m" // bold reverse: main selection crosses a newline
 	case StyleCursor:
 		return "\x1b[7m" // reverse theme colors: block cursor
 	case StyleCursorMain:
 		return "\x1b[1;7m" // bold reverse: main block cursor
 	case StyleCursorBar:
-		return "\x1b[4;37m" // bright underline: bar cursor in insert mode
+		return "\x1b[37m" // bright foreground: bar cursor in insert mode
 	case StyleCursorBarMain:
-		return "\x1b[1;4;37m" // bold bright underline: main bar cursor
+		return "\x1b[1;37m" // bold bright foreground: main bar cursor
 	case StyleCursorSelect:
-		return "\x1b[4;7;37m" // underline + reverse, bright: select cursor
+		return "\x1b[7;37m" // reverse, bright: select cursor
 	case StyleCursorSelectMain:
-		return "\x1b[1;4;7;37m" // bold underline + reverse, bright: main select cursor
+		return "\x1b[1;7;37m" // bold reverse, bright: main select cursor
 	case StyleStatus:
 		return "\x1b[7m" // reverse theme colors
 	case StyleStatusInfo:

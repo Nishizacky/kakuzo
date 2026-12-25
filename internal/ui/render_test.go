@@ -493,6 +493,93 @@ func TestCompletionMenuHidesBufferColumn(t *testing.T) {
 	}
 }
 
+// hasUnderline reports whether a style emits the SGR 4 underline attribute.
+func hasUnderline(s Style) bool {
+	code := strings.TrimSuffix(strings.TrimPrefix(sgr(s), "\x1b["), "m")
+	for _, part := range strings.Split(code, ";") {
+		if part == "4" {
+			return true
+		}
+	}
+	return false
+}
+
+func assertNoUnderlinedCells(t *testing.T, row []Cell, fromCol int) {
+	t.Helper()
+	for x := fromCol; x < len(row); x++ {
+		if row[x].Width > 0 && hasUnderline(row[x].Style) {
+			t.Errorf("cell %d rune %q has underlined style %q", x, row[x].Rune, sgr(row[x].Style))
+		}
+	}
+}
+
+// Empty buffer lines (including the "~" rows past EOF) and the cursor cell
+// must not draw an underline in any mode.
+func TestEmptyLinesAndCursorHaveNoUnderline(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cursor CursorStyle
+		sels   []Range
+	}{
+		{"insert", CursorBar, []Range{{Start: 0, End: 0, Head: 0, Main: true}}},
+		{"visual", CursorSelect, []Range{{Start: 0, End: 0, Head: 0, Main: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf strings.Builder
+			r := NewRenderer(&buf)
+			defer r.Close()
+			v := View{
+				Lines:       []string{"ab", "", "cd"},
+				LineOffsets: []int{0, 3, 4},
+				TotalLines:  3,
+				Width:       30, Height: 7, Path: "test.txt",
+				Cursor:     tc.cursor,
+				Selections: tc.sels,
+			}
+			gw := gutterWidth(v.TotalLines)
+			if err := r.Draw(v); err != nil {
+				t.Fatal(err)
+			}
+			for y, row := range r.prev[:v.Height-2] {
+				assertNoUnderlinedCells(t, row, gw)
+				if hasUnderline(row[0].Style) {
+					t.Errorf("gutter row %d is underlined", y)
+				}
+			}
+		})
+	}
+
+	// A selection crossing blank lines keeps underlining the selected text,
+	// but its end-of-line markers and cursor head stay free of underlines.
+	t.Run("selection crossing empty line", func(t *testing.T) {
+		var buf strings.Builder
+		r := NewRenderer(&buf)
+		defer r.Close()
+		v := View{
+			Lines:       []string{"ab", "", "cd"},
+			LineOffsets: []int{0, 3, 4},
+			TotalLines:  3,
+			Width:       30, Height: 7, Path: "test.txt",
+			Cursor:     CursorSelect,
+			Selections: []Range{{Start: 1, End: 6, Head: 6, Main: true}},
+		}
+		gw := gutterWidth(v.TotalLines)
+		if err := r.Draw(v); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.prev[0][gw+1].Style; got != StyleSelMain {
+			t.Errorf("selected text style = %d, want StyleSelMain", got)
+		}
+		if got := r.prev[1][gw].Style; got != StyleSelMainEOL {
+			t.Errorf("empty line EOL marker = %d, want StyleSelMainEOL", got)
+		}
+		assertNoUnderlinedCells(t, r.prev[1], gw)
+		if got := r.prev[2][gw+2].Style; got != StyleCursorSelectMain {
+			t.Errorf("selection head style = %d, want StyleCursorSelectMain", got)
+		}
+	})
+}
+
 // renderedCells returns the first n cells of a row as text. Untouched cells
 // (the gap between the gutter and the text) become spaces.
 func renderedCells(r *Renderer, y, n int) string {

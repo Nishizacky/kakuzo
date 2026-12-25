@@ -62,19 +62,59 @@ func TestNormalMotionsArePlainMovement(t *testing.T) {
 	}
 }
 
-// Word motions keep the selection-first behaviour: w/e/b extend the selection
-// in normal mode as well as in visual mode.
-func TestNormalWordMotionsExtendSelection(t *testing.T) {
-	for _, keys := range []string{"w", "W", "b", "B", "e", "E", "2w", "3e"} {
+// Word motions are plain cursor movement in normal mode: they never leave an
+// underlined selection behind while navigating.
+func TestNormalWordMotionsArePlainMovement(t *testing.T) {
+	for _, keys := range []string{"w", "W", "b", "B", "e", "E", "2w", "3e", "2b"} {
 		e := NewBuffer("alpha beta\ngamma delta")
+		selectNonEmpty(t, e)
 		typeKeys(e, "l"+keys) // start off position 0 so backward motions can move
-		if s := e.Selections().Main(); s.Empty() {
-			t.Errorf("after %q in normal mode: word motion did not extend the selection", keys)
+		if s := e.Selections().Main(); !s.Empty() {
+			t.Errorf("after %q in normal mode: selection = %d..%d (%q), want collapsed cursor",
+				keys, s.Start(), s.End(), e.Buffer().Slice(s.Start(), s.End()))
 		}
 	}
 }
 
-// In visual/select mode every motion extends the selection.
+// In visual mode word motions select only the chunk just traversed, not the
+// whole span back to the original anchor.
+func TestVisualWordMotionsSelectOnlyLastChunk(t *testing.T) {
+	cases := []struct {
+		name  string
+		pre   string
+		keys  string
+		start int
+		end   int
+		want  string
+	}{
+		{"first w", "", "vw", 0, 6, "alpha "},
+		{"second w", "", "vww", 6, 11, "beta "},
+		{"third w", "", "vwww", 11, 17, "gamma "},
+		{"count w", "", "v2w", 0, 11, "alpha beta "},
+		{"first e", "", "ve", 0, 5, "alpha"},
+		{"second e", "", "vee", 5, 10, " beta"},
+		{"b from middle", "llllll", "vb", 0, 6, "alpha "},
+		{"second b from middle", "llllll", "vbb", 0, 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewBuffer("alpha beta gamma delta")
+			typeKeys(e, tc.pre)
+			typeKeys(e, tc.keys)
+			s := e.Selections().Main()
+			if s.Start() != tc.start || s.End() != tc.end {
+				t.Fatalf("after %q%q: selection = %d..%d, want %d..%d",
+					tc.pre, tc.keys, s.Start(), s.End(), tc.start, tc.end)
+			}
+			if got := e.Buffer().Slice(s.Start(), s.End()); got != tc.want {
+				t.Fatalf("after %q%q: selected %q, want %q", tc.pre, tc.keys, got, tc.want)
+			}
+		})
+	}
+}
+
+// In visual/select mode goto motions extend the selection from the anchor
+// (word motions are covered above: they select only the last traversed chunk).
 func TestVisualMotionsExtendSelection(t *testing.T) {
 	cases := []struct {
 		name string
@@ -142,9 +182,10 @@ func TestCustomBindingMotions(t *testing.T) {
 	}
 
 	e = customEditor(t, "alpha beta\ngamma delta", cfg)
+	selectNonEmpty(t, e)
 	typeKeys(e, "l")
 	e.HandleKey(term.Key{Type: term.KeyRune, Rune: 'w', Mod: term.ModAlt})
-	if s := e.Selections().Main(); s.Empty() {
-		t.Fatal("custom word-next should extend the selection in normal mode")
+	if s := e.Selections().Main(); !s.Empty() {
+		t.Fatalf("custom word-next selection = %d..%d, want collapsed cursor", s.Start(), s.End())
 	}
 }

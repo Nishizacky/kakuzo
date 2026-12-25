@@ -15,11 +15,12 @@ kz [options] [file]
 Vim composes `operator + motion`. `kz` (like Kakoune and Helix) keeps a **set of
 selections** as its primary state:
 
-- Word motions (`w` / `b` / `e` and `W` / `B` / `E`) **extend** the selection in
-  both normal and visual mode. Goto/navigation motions (`h` / `j` / `k` / `l`,
-  arrows, `0` / `$`, `gg` / `ge` / `G`, `H` / `L`, `f` / `t`) are plain cursor
-  movement in normal mode; press `v` for visual/select mode to make them
-  extend the selection instead. Editing commands then act on the selection.
+- Goto/navigation motions (`h` / `j` / `k` / `l`, arrows, `w` / `b` / `e` and
+  `W` / `B` / `E`, `0` / `$`, `gg` / `ge` / `G`, `H` / `L`, `f` / `t`) are plain
+  cursor movement in normal mode (no selection underline). Press `v` for
+  visual/select mode to make them select instead; word motions there select
+  only the single chunk just traversed, not a growing span from the anchor.
+  Editing commands then act on the selection.
 - Editing commands (`d`, `c`, `y`, `p`, `r`, ...) act on **all selections at
   once**.
 - `;` collapses selections to cursors; `Alt-;` flips their direction.
@@ -50,9 +51,10 @@ not a heavyweight modal IDE.
   with bright gray text, so it stays unobtrusive and never inherits the badge
   color. The cursor shape changes too:
   a reverse-video **block** in normal mode, a thin vertical **bar** in insert
-  mode, and the same bar over an underlined selection in visual/select mode.
-  The bar is the terminal's own caret, positioned on the boundary between two
-  characters, so it never covers a glyph.
+  mode, and the same bar over a reverse-highlighted selection head in
+  visual/select mode. Selection text is underlined, but empty lines and the
+  cursor cell never are. The bar is the terminal's own caret, positioned on the
+  boundary between two characters, so it never covers a glyph.
 - Syntax highlighting with TextMate grammars (VS Code compatible) via
   [textmate-go](https://github.com/eugenioenko/textmate-go): keywords, strings,
   numbers, comments, functions, types, variables, operators, punctuation and
@@ -107,7 +109,7 @@ or pick them from the `command_palette`.
 | Goto/navigation motions | plain cursor movement in normal mode; extend selection in visual mode |
 | `h j k l`, arrows | `move_char_left`, `move_char_right`, `move_line_up`, `move_line_down` (keeps desired column) |
 | `[n]<motion>` | repeat a motion `n` times (`2w`, `3e`, `2b`, `12j`, `5l`, `2x`) |
-| `w b e`, `W B E` | `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_prev_word_end` — extend selection in both modes |
+| `w b e`, `W B E` | `move_next_word_start`, `move_prev_word_start`, `move_next_word_end`, `move_prev_word_end` — plain movement in normal mode; in visual mode select only the last traversed chunk |
 | `0 $`, `Home End` | `goto_line_start`, `goto_line_end` |
 | `gg`, `ge`, `G` | `goto_file_start`, `goto_last_line`/`goto_file_end`; `G` with a count is `goto_line` |
 | `g` mode | `gt`/`gc`/`gb` window top/center/bottom, `gy`/`gi` type-def/implementation, `gn`/`gp` next/prev buffer, `g|` column (with count), `g` goto helpers |

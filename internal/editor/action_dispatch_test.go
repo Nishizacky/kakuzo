@@ -29,8 +29,8 @@ func TestHelixActionNamesInBindings(t *testing.T) {
 		t.Fatalf("move_char_left head = %d, want 5", got)
 	}
 	e.HandleKey(ctrl('w'))
-	if s := e.Selections().Main(); s.Empty() || s.Head != 6 {
-		t.Fatalf("move_next_word_start selection = %#v, want head 6", s)
+	if s := e.Selections().Main(); !s.Empty() || s.Head != 6 {
+		t.Fatalf("move_next_word_start selection = %#v, want collapsed cursor at 6", s)
 	}
 	e.sels = selection.New(6, 10) // "beta"
 	e.HandleKey(ctrl('d'))
@@ -77,8 +77,8 @@ func TestStaticCommandInColonPrompt(t *testing.T) {
 	press(e, ':')
 	typeKeys(e, "move_next_word_start")
 	enter(e)
-	if s := e.Selections().Main(); s.Empty() || e.Buffer().Slice(s.Start(), s.End()) != "one " {
-		t.Fatalf(":move_next_word_start selection = %#v", s)
+	if s := e.Selections().Main(); !s.Empty() || s.Head != 4 {
+		t.Fatalf(":move_next_word_start selection = %#v, want collapsed cursor at 4", s)
 	}
 	if e.Mode() != ModeNormal {
 		t.Fatalf("mode = %v, want NORMAL", e.Mode())

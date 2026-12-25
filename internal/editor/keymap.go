@@ -737,13 +737,40 @@ func (e *Editor) repeatMotion(m selection.Motion, n int, syncCol bool) {
 // applyMotion applies a goto/navigation motion n times. In normal mode it
 // replaces the selection with a collapsed cursor at the new head (plain
 // movement); in visual/select mode it extends the selection from its anchor.
-// Word motions (w/W/b/B/e/E) use repeatMotion directly and keep extending the
-// selection in both modes. Selection-producing commands (x, %, search, text
-// objects, ...) are not motions and keep their own behaviour in both modes.
+// Selection-producing commands (x, %, search, text objects, ...) are not
+// motions and keep their own behaviour in both modes.
 func (e *Editor) applyMotion(m selection.Motion, n int, syncCol bool) {
 	e.repeatMotion(m, n, syncCol)
 	if e.mode == ModeNormal {
 		e.sels = e.sels.Collapse()
+	}
+}
+
+// wordMotion applies a word motion n times. In normal mode it is plain cursor
+// movement with no underlined selection. In visual/select mode the selection
+// covers only the chunk traversed by this motion (from the previous head to the
+// new head), so repeated w/e/b never drags a growing selection along from the
+// original anchor.
+func (e *Editor) wordMotion(m selection.Motion, n int, syncCol bool) {
+	if n < 1 {
+		n = 1
+	}
+	if n > 9999 {
+		n = 9999
+	}
+	e.sels = e.sels.Map(func(s selection.Selection) selection.Selection {
+		start := s.Head
+		cur := selection.Selection{Anchor: start, Head: start}
+		for i := 0; i < n; i++ {
+			cur = m(e.buf, cur)
+		}
+		if e.mode == ModeNormal {
+			return selection.Selection{Anchor: cur.Head, Head: cur.Head}
+		}
+		return selection.Selection{Anchor: start, Head: cur.Head}
+	})
+	if syncCol {
+		e.syncDesiredCol()
 	}
 }
 

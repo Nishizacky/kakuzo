@@ -24,9 +24,17 @@ func TestCursorBarStylesAreBrightAndDistinct(t *testing.T) {
 		if !strings.Contains(sgr(s), "37") {
 			t.Errorf("cursor bar style %d is not bright: %q", s, sgr(s))
 		}
+		if hasUnderline(s) {
+			t.Errorf("cursor bar style %d underlines the cursor cell: %q", s, sgr(s))
+		}
 	}
 	if sgr(StyleCursorBar) == sgr(StyleSel) {
 		t.Error("bar cursor is visually identical to a plain selection underline")
+	}
+	for _, s := range []Style{StyleSelEOL, StyleSelMainEOL} {
+		if hasUnderline(s) {
+			t.Errorf("line-end selection style %d underlines empty lines: %q", s, sgr(s))
+		}
 	}
 }
 

@@ -210,7 +210,7 @@ func (r *Renderer) Draw(v View) error {
 					cp.set(y, col)
 				}
 				baseStyle := styleAt(spans, bytePos)
-				st := selectionStyle(v.Selections, base+bytePos, base+len(line), absLine, v.TotalLines, baseStyle, v.Cursor)
+				st := selectionStyle(v.Selections, base+bytePos, baseStyle, v.Cursor)
 				if ch == '\t' {
 					stop := col + (8 - col%8)
 					if v.Whitespace.Tab != "" {
@@ -255,10 +255,16 @@ func (r *Renderer) Draw(v View) error {
 			if v.Whitespace.EOL != "" && absLine+1 < v.TotalLines && col < w {
 				col = putGlyph(row, col, v.Whitespace.EOL, StyleWhitespace, w)
 			}
-			// Mark selections spanning the newline at the end of this line.
-			nlStyle := selectionStyle(v.Selections, base+len(line), base+len(line), absLine, v.TotalLines, StyleNormal, v.Cursor)
-			if nlStyle != StyleNormal && col < w {
-				row[col] = Cell{Rune: ' ', Width: 1, Style: nlStyle}
+			// Mark selections spanning the newline at the end of this line, and
+			// show the block cursor when it sits at EOL. Lines past EOF ("~")
+			// have no buffer content, so never decorate them. The EOL marker
+			// uses a reverse band instead of an underline so blank lines stay
+			// free of underlines.
+			if absLine < v.TotalLines {
+				nlStyle := eolMarkerStyle(selectionStyle(v.Selections, base+len(line), StyleNormal, v.Cursor))
+				if nlStyle != StyleNormal && col < w {
+					row[col] = Cell{Rune: ' ', Width: 1, Style: nlStyle}
+				}
 			}
 		}
 	}
@@ -563,7 +569,7 @@ func cursorStyleFor(cursor CursorStyle, main bool) Style {
 	}
 }
 
-func selectionStyle(selections []Range, pos, lineEnd, absLine, totalLines int, base Style, cursor CursorStyle) Style {
+func selectionStyle(selections []Range, pos int, base Style, cursor CursorStyle) Style {
 	res := base
 	for _, sel := range selections {
 		if sel.Start == sel.End {
@@ -578,13 +584,6 @@ func selectionStyle(selections []Range, pos, lineEnd, absLine, totalLines int, b
 			} else if res != StyleSelMain {
 				res = StyleSel
 			}
-		} else if pos == lineEnd && sel.End > lineEnd && absLine+1 < totalLines {
-			// Selection crosses the newline: show a marker at line end.
-			if sel.Main {
-				res = StyleSelMain
-			} else if res != StyleSelMain {
-				res = StyleSel
-			}
 		}
 		// In select mode the head of a live selection keeps its cursor style
 		// (the bar itself is drawn by the terminal's caret).
@@ -593,6 +592,19 @@ func selectionStyle(selections []Range, pos, lineEnd, absLine, totalLines int, b
 		}
 	}
 	return res
+}
+
+// eolMarkerStyle maps a selection style on the cell at a line's end to a
+// reverse band, so a selection crossing an empty line never underlines it.
+func eolMarkerStyle(st Style) Style {
+	switch st {
+	case StyleSelMain:
+		return StyleSelMainEOL
+	case StyleSel:
+		return StyleSelEOL
+	default:
+		return st
+	}
 }
 
 // gutterWidth returns the width of the line-number column, including the
@@ -677,7 +689,7 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespa
 					cp.set(r.Y+y, col)
 				}
 				baseStyle := styleAt(spans, bytePos)
-				style := selectionStyle(p.Selections, base+bytePos, base+len(line), abs, p.TotalLines, baseStyle, p.Cursor)
+				style := selectionStyle(p.Selections, base+bytePos, baseStyle, p.Cursor)
 				if ch == '\t' {
 					stop := col + (8 - (col-r.X)%8)
 					if whitespace.Tab != "" {
