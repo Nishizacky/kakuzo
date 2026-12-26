@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"os"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/editor"
-	"kakuzo/internal/term"
+	"kz/internal/config"
+	"kz/internal/editor"
+	"kz/internal/term"
 )
 
 const version = "0.1.0"

@@ -3,8 +3,8 @@ package editor
 import (
 	"testing"
 
-	"kakuzo/internal/lsp"
-	"kakuzo/internal/term"
+	"kz/internal/lsp"
+	"kz/internal/term"
 )
 
 func key(e *Editor, k term.Key) { e.HandleKey(k) }

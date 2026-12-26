@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/term"
+	"kz/internal/config"
+	"kz/internal/term"
 )
 
 func TestOpenCommand(t *testing.T) {

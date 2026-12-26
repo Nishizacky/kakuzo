@@ -7,69 +7,49 @@ import (
 	"strconv"
 	"strings"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/term"
+	"kz/internal/buffer"
+	"kz/internal/term"
 )
 
 // ---------- T31: Ctrl-w menu ----------
 
 func (e *Editor) startWindowMenu() {
 	e.winPending = true
-	e.winChord = ""
-	e.setMessage("Ctrl-w: nv ns s v h j k l w q o H J K L t")
+	e.setMessage("Ctrl-w: s v h j k l w q H J K L t")
 }
 
+// handleWinKey consumes exactly one key after Ctrl-w; there are no multi-key
+// chords, so every menu command is a single keystroke.
 func (e *Editor) handleWinKey(k term.Key) bool {
+	e.winPending = false
 	if k.Type == term.KeyEsc {
-		e.winPending = false
-		e.winChord = ""
 		e.message = ""
 		return true
 	}
 	if k.Type != term.KeyRune || k.Mod != term.ModNone {
-		e.winPending = false
-		e.winChord = ""
 		return true
 	}
 	r := k.Rune
-	if e.winChord == "n" {
-		e.winChord = ""
-		e.winPending = false
-		switch r {
-		case 'v':
-			e.splitWindow('v', buffer.New(""))
-		case 's':
-			e.splitWindow('h', buffer.New(""))
-		default:
-			e.setError("unknown Ctrl-w n command")
-		}
-		return true
-	}
 	switch r {
-	case 'n':
-		e.winChord = "n"
-		e.setMessage("Ctrl-w n: v vertical / s horizontal")
-		return true
 	case 's':
 		e.splitWindow('h', e.buf)
 	case 'v':
 		e.splitWindow('v', e.buf)
 	case 'h', 'j', 'k', 'l', 'w':
-		e.moveWindow(byte(r))
+		e.moveWindow(winDir(byte(r)))
 	case 'q':
 		e.closeWindow()
-	case 'o':
-		e.closeOtherWindows()
 	case 'H', 'J', 'K', 'L':
-		dirs := map[rune]byte{'H': 'l', 'J': 'j', 'K': 'k', 'L': 'r'}
+		dirs := map[rune]byte{'H': 'l', 'J': 'd', 'K': 'u', 'L': 'r'}
 		e.swapWindow(dirs[r])
 	case 't':
 		e.transposeWindow()
 	default:
 		e.setError("unknown Ctrl-w command: " + string(r))
 	}
-	e.winPending = false
-	e.message = ""
+	if !e.msgError {
+		e.message = ""
+	}
 	return true
 }
 

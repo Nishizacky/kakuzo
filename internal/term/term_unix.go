@@ -4,6 +4,9 @@ package term
 
 import (
 	"errors"
+	"os"
+	"os/signal"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -54,4 +57,34 @@ func termSize(fd uintptr) (Size, error) {
 		return Size{}, errors.New("terminal has zero size")
 	}
 	return Size{Cols: int(ws.Col), Rows: int(ws.Row)}, nil
+}
+
+// NotifyResize emits on the returned channel whenever the window size changes.
+// The channel is never closed so callers can keep selecting on it while a
+// stop function is pending; call stop when done watching.
+func NotifyResize() (<-chan struct{}, func()) {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGWINCH)
+	out := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-sigCh:
+				select {
+				case out <- struct{}{}:
+				default:
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	return out, func() {
+		once.Do(func() {
+			signal.Stop(sigCh)
+			close(done)
+		})
+	}
 }

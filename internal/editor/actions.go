@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
+	"kz/internal/buffer"
+	"kz/internal/selection"
 )
 
 // actionFunc is a named, parameterless editor command. Counts are read through
@@ -75,6 +75,12 @@ func buildStaticCommands() []commandDef {
 		def("insert-line-end", "insert at the end of each line", (*Editor).insertLineEnd),
 		def("open-line-below", "open a line below", func(e *Editor) { e.openLine(true) }),
 		def("open-line-above", "open a line above", func(e *Editor) { e.openLine(false) }),
+		def("ime", "toggle the Japanese IME split panel", (*Editor).toggleIME),
+		def("ime_insert", "commit the IME candidate and keep composing", (*Editor).imeInsert),
+		def("ime_quit", "close the IME panel without inserting", (*Editor).imeQuit),
+		def("ime_insert_quit", "commit the IME candidate and close the panel", (*Editor).imeInsertQuit),
+		def("ime_next_candidate", "select the next IME candidate", (*Editor).imeNextCandidate),
+		def("ime_prev_candidate", "select the previous IME candidate", (*Editor).imePrevCandidate),
 		def("completion", "request LSP completions", (*Editor).requestCompletion),
 		def("definition", "jump to LSP definition", (*Editor).requestDefinition),
 		def("hover", "show LSP hover information", (*Editor).requestHover),
@@ -297,12 +303,12 @@ func buildStaticCommands() []commandDef {
 		def("add_newline_below", "open a new line below", func(e *Editor) { e.openLine(true) }),
 		def("add_newline_above", "open a new line above", func(e *Editor) { e.openLine(false) }),
 		def("jump_view_left", "move to the left split", func(e *Editor) { e.jumpView('l') }),
-		def("jump_view_down", "move to the split below", func(e *Editor) { e.jumpView('j') }),
-		def("jump_view_up", "move to the split above", func(e *Editor) { e.jumpView('k') }),
+		def("jump_view_down", "move to the split below", func(e *Editor) { e.jumpView('d') }),
+		def("jump_view_up", "move to the split above", func(e *Editor) { e.jumpView('u') }),
 		def("jump_view_right", "move to the right split", func(e *Editor) { e.jumpView('r') }),
 		def("swap_view_left", "swap window left", func(e *Editor) { e.swapView('l') }),
-		def("swap_view_down", "swap window down", func(e *Editor) { e.swapView('j') }),
-		def("swap_view_up", "swap window up", func(e *Editor) { e.swapView('k') }),
+		def("swap_view_down", "swap window down", func(e *Editor) { e.swapView('d') }),
+		def("swap_view_up", "swap window up", func(e *Editor) { e.swapView('u') }),
 		def("swap_view_right", "swap window right", func(e *Editor) { e.swapView('r') }),
 	}
 }

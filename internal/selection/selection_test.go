@@ -3,7 +3,7 @@ package selection
 import (
 	"testing"
 
-	"kakuzo/internal/buffer"
+	"kz/internal/buffer"
 )
 
 func TestNormalizeMergeAndMain(t *testing.T) {

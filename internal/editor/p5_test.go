@@ -5,17 +5,17 @@ import (
 	"path/filepath"
 	"testing"
 
-	"kakuzo/internal/term"
+	"kz/internal/term"
 )
 
 func TestWindowSplitAndClose(t *testing.T) {
 	e := NewBuffer("a\nb")
 	e.HandleKey(ctrl('w'))
-	typeKeys(e, "ns")
+	press(e, 's')
 	if len(e.wins) != 2 {
 		t.Fatalf("windows = %d, want 2", len(e.wins))
 	}
-	if e.activeWin.buf.String() != "" {
+	if e.activeWin.buf.String() != "a\nb" {
 		t.Fatalf("new window buffer = %q", e.activeWin.buf.String())
 	}
 	if got := len(e.View(term.Size{Cols: 80, Rows: 24}).Panes); got != 2 {

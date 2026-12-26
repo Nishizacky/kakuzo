@@ -5,8 +5,8 @@
 - `plan.md` is the Helix static-command implementation plan, derived from the upstream Helix keymap docs saved as `Keymap.html` (+ `Keymap_files/`). The working tree already implements the command registry and most plan phases — verify against code, not the unchecked boxes. `Keymap.html`/`Keymap_files/` are reference docs, not embedded in the binary.
 
 ## Hard constraints
-- Pure Go, no CGO (`CGO_ENABLED=0`). Standard library everywhere **except syntax highlighting**, which uses `github.com/eugenioenko/textmate-go` (TextMate/VS Code compatible) plus its `regexp2` dependency — an explicitly approved exception to the old "stdlib only" rule. No plugins and no other third-party code: `go list -m all` must print only `kakuzo`, `textmate-go`, and `regexp2/v2`.
-- Go module is `kakuzo`; the built binary/command is `kz` (Go 1.27 in `go.mod`).
+- Pure Go, no CGO (`CGO_ENABLED=0`). Standard library everywhere **except syntax highlighting**, which uses `github.com/eugenioenko/textmate-go` (TextMate/VS Code compatible) plus its `regexp2` dependency — an explicitly approved exception to the old "stdlib only" rule. No plugins and no other third-party code: `go list -m all` must print only `kz`, `textmate-go`, and `regexp2/v2`.
+- Go module is `kz`, so plain `go build` produces the `kz` binary (Go 1.27 in `go.mod`).
 - Raw terminal support on macOS, Linux and Windows uses stdlib `syscall` only (no term libraries).
 
 ## Commands

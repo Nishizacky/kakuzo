@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"kakuzo/internal/term"
-	"kakuzo/internal/ui"
+	"kz/internal/term"
+	"kz/internal/ui"
 )
 
 // press feeds a single ASCII character as a key event.

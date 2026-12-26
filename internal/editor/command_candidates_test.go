@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"kakuzo/internal/term"
-	"kakuzo/internal/ui"
+	"kz/internal/term"
+	"kz/internal/ui"
 )
 
 func cmdView(e *Editor) ui.View { return e.View(term.Size{Cols: 80, Rows: 24}) }

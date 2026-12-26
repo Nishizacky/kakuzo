@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/lsp"
-	"kakuzo/internal/selection"
+	"kz/internal/buffer"
+	"kz/internal/lsp"
+	"kz/internal/selection"
 )
 
 // lspClient is the interface the editor uses to talk to a language server.

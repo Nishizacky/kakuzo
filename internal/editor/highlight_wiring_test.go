@@ -3,8 +3,8 @@ package editor
 import (
 	"testing"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/term"
+	"kz/internal/config"
+	"kz/internal/term"
 )
 
 func TestHighlightConfigWiring(t *testing.T) {

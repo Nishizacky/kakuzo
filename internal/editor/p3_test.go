@@ -3,8 +3,8 @@ package editor
 import (
 	"testing"
 
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
+	"kz/internal/selection"
+	"kz/internal/term"
 )
 
 func ctrl(r rune) term.Key { return term.Key{Type: term.KeyRune, Rune: r, Mod: term.ModCtrl} }

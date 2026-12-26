@@ -5,9 +5,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
+	"kz/internal/buffer"
+	"kz/internal/selection"
+	"kz/internal/term"
 )
 
 // dispatchModeKey routes a key to the handler for its mode.
@@ -39,9 +39,47 @@ func trimLastRune(s string) string {
 	return s[:len(s)-sz]
 }
 
+// handlePaste inserts a bracketed-paste payload literally into the active
+// input without running bindings, counts, or mode-specific key commands.
+func (e *Editor) handlePaste(text string) {
+	if text == "" {
+		return
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	switch {
+	case e.pickerActive:
+		for _, r := range text {
+			if r >= 0x20 && r != 0x7f {
+				e.pickerQuery += string(r)
+			}
+		}
+		e.pickerSel = 0
+		e.updatePickerPopup()
+	case e.mode == ModeInsert:
+		e.typedBuf = ""
+		e.insertText(text)
+	case e.mode == ModeCommand, e.mode == ModeSearch:
+		for _, r := range text {
+			if r >= 0x20 && r != 0x7f {
+				e.cmdline += string(r)
+			}
+		}
+		e.updateCommandCandidates()
+	}
+}
+
 // HandleKey dispatches one decoded key according to the current mode.
 func (e *Editor) HandleKey(k term.Key) {
 	if k.Type == term.KeyResize {
+		return
+	}
+	if k.Type == term.KeyPaste {
+		e.handlePaste(k.Text)
+		return
+	}
+	if e.mode == ModeIME || e.imeActive {
+		e.handleIMEKey(k)
 		return
 	}
 	if e.labelActive {
@@ -221,7 +259,14 @@ func (e *Editor) HandleKey(k term.Key) {
 		return
 	}
 	// Built-in Ctrl commands run after configured bindings so e.g. <c-s> can
-	// be remapped to save.
+	// be remapped to save. Ctrl-w opens the window menu outside insert mode so
+	// its single-key commands (notably v for vertical split) are never
+	// intercepted by a mode's own v binding; insert mode keeps Ctrl-w as
+	// delete-word-backward.
+	if k.IsCtrl('w') && e.mode != ModeInsert {
+		e.startWindowMenu()
+		return
+	}
 	if k.Mod == term.ModCtrl && (e.mode == ModeNormal || e.mode == ModeVisual) {
 		switch {
 		case k.IsCtrl('b'):
@@ -251,9 +296,6 @@ func (e *Editor) HandleKey(k term.Key) {
 			return
 		case k.IsCtrl('i'):
 			e.gotoJump(1)
-			return
-		case k.IsCtrl('w'):
-			e.startWindowMenu()
 			return
 		}
 	}

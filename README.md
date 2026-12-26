@@ -37,8 +37,8 @@ not a heavyweight modal IDE.
 - Multiple selections, registers, macros, a jump list, and two-letter labels.
 - Regex selection / splitting / replacement, shell filtering and output
   insertion, comment toggling, and match mode for surround operations.
-- Vertical and horizontal window splits, a fuzzy file picker, and a system
-  clipboard bridge.
+- Vertical and horizontal window splits with framed borders and an
+  active-window highlight, a fuzzy file picker, and a system clipboard bridge.
 - Built-in LSP client (diagnostics, completion, hover, definition, references,
   rename, formatting) with no external dependencies.
 - UTF-8, ANSI output, and raw terminal handling implemented with the standard
@@ -145,7 +145,7 @@ or pick them from the `command_palette`.
 | `Ctrl-s`, `Ctrl-o`, `Ctrl-i`, `gw` | save a jump, older/newer jump, label jump |
 | `m` | match mode: `mm` jump, `mi`/`ma` inner/around, `ms`/`md`/`mr` surround |
 | `Ctrl+c` | `toggle_comments` on selected lines |
-| `Ctrl-w` | split-window menu: `nv ns s v h j k l w q o HJKL t`; actions `jump_view_*`, `swap_view_*`, `rotate_view`, `transpose_view` |
+| `Ctrl-w` | single-key split-window menu: `s v h j k l w q HJKL t`; actions `jump_view_*`, `swap_view_*`, `rotate_view`, `transpose_view` |
 | `Space` mode | `f`/`F` file picker, `b` buffer picker, `j` jumplist picker, `k` hover, `s`/`S` document/workspace symbol picker, `d`/`D` diagnostics pickers, `r` rename, `a` code action, `h` select references, `'` last picker, `c`/`C` line/block comments, `p`/`P`/`y`/`Y`/`R` clipboard ops, `/` global search, `?` command palette |
 | `Space f` | `file_picker` (`Ctrl-v` / `Ctrl-s` open in a split) |
 | `_`, `Alt-x`, `Alt-J`, `K`, `Alt-K` | `trim_selections`, `shrink_to_line_bounds`, `join_selections_space`, `keep_selections`, `remove_selections` |
@@ -155,6 +155,10 @@ or pick them from the `command_palette`.
 | `:sh`, `!`, `Alt-!`, `\|`, `Alt-\|` | `shell_insert_output`, `shell_append_output`, `shell_pipe`, `shell_pipe_to` (`Alt-\|`) |
 | `F1`, `:help` | open help; `j/k`/arrows or `PgUp`/`PgDn` scroll, `gg`/`G` or `Home`/`End` jump, `?`/`q`/`Enter`/`Esc` close |
 | `Esc`, `Ctrl+q` | close prompt, quit |
+
+Split windows each have their own frame: inactive panes use a faint
+single-line border, while the active pane uses a bold double-line border with
+a numbered title so the boundary and focused window are always clear.
 
 ### Commands
 
@@ -234,6 +238,12 @@ trailing = false  # true: mark only trailing spaces
 [keys.normal]
 "Q" = "quit"
 "Z" = "help"
+"<c-g>" = "ime"        # open the Japanese IME panel
+
+[keys.ime]
+"<enter>" = "ime_insert"       # commit and keep composing
+"<esc>" = "ime_quit"           # close without inserting
+"<c-o>" = "ime_insert_quit"    # commit and close
 
 [keys."*"]             # every mode
 "<c-q>" = "quit!"
@@ -242,7 +252,8 @@ trailing = false  # true: mark only trailing spaces
 ### Keybindings
 
 `[keys.<mode>]` maps a key sequence to an action name. Modes are `normal`,
-`visual`, `insert`, `command`, `search`, `help`, `match`, and `*` (all modes).
+`visual`, `insert`, `ime`, `command`, `search`, `help`, `match`, `view`, and `*`
+(all modes).
 Custom bindings take precedence over built-in keys. In insert mode, printable
 prefixes stay pending only until the next key: with `jk = "normal"`, typing
 `j` then `x` inserts `jx`, while `j` then `k` exits insert mode.
@@ -273,6 +284,25 @@ for example `move_char_left`, `move_char_right`, `move_line_up`,
 `goto_next_diag`. The original short kz action names (`normal`, `visual`,
 `quit`, `save`, `undo`, `redo`, `definition`, `format`, `left`, `right`,
 `word-next`, ...) remain supported as aliases.
+
+### Built-in Japanese input (IME)
+
+`:ime` (or a configured binding such as `<c-g> = "ime"`) opens the built-in
+Japanese input panel: the main buffer stays in the upper half, while the lower
+half splits into a **buffer preview** on the left (showing the selected
+candidate inserted at the cursor) and a **conversion candidate list** on the
+right. Type romaji to compose; `Tab` / `Ctrl-n` and `Ctrl-p` move through
+candidates, `Backspace` deletes preedit characters.
+
+Three control flows are available as commands and configurable `[keys.ime]`
+bindings: `ime_insert` (`Enter`, commit and keep composing), `ime_quit` (`Esc`,
+close without inserting), and `ime_insert_quit` (`Ctrl-o`, commit and close).
+`toggleIME` / `ime` switches the panel on and off.
+
+Conversion is pure Go (romaji → kana plus a small starter dictionary) with no
+OS IME API, CGO, or external libraries, so it works on a bare TTY. Drop an SKK
+`SKK-JISYO` file into `~/.config/kz/` (or `$XDG_CONFIG_HOME/kz/`) for a full
+`kana /candidate1;candidate2;/` dictionary.
 
 Set `KZ_NO_LSP=1` to disable LSP for a session.
 

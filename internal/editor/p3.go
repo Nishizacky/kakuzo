@@ -8,10 +8,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
-	"kakuzo/internal/ui"
+	"kz/internal/buffer"
+	"kz/internal/selection"
+	"kz/internal/term"
+	"kz/internal/ui"
 )
 
 // ---------- T19: R — replace with yank ----------

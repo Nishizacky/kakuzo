@@ -3,9 +3,9 @@ package editor
 import (
 	"testing"
 
-	"kakuzo/internal/lsp"
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
+	"kz/internal/lsp"
+	"kz/internal/selection"
+	"kz/internal/term"
 )
 
 func ctrlKey(r rune) term.Key { return term.Key{Type: term.KeyRune, Rune: r, Mod: term.ModCtrl} }

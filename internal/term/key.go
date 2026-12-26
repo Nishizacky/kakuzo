@@ -1,6 +1,7 @@
 package term
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -38,6 +39,7 @@ const (
 	KeyF11
 	KeyF12
 	KeyResize
+	KeyPaste // a complete bracketed-paste payload in Key.Text
 )
 
 // Mod is a bitmask of modifier keys.
@@ -55,7 +57,14 @@ type Key struct {
 	Type KeyType
 	Rune rune
 	Mod  Mod
+	Text string // payload for KeyPaste
 }
+
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+	maxPaste   = 4 << 20 // guard against an unterminated paste
+)
 
 // IsRune reports whether the key is a plain (unmodified) printable rune.
 func (k Key) IsRune(r rune) bool {
@@ -74,9 +83,11 @@ func (k Key) IsAlt(r rune) bool {
 
 // Parser incrementally decodes UTF-8 and ANSI escape sequences from a byte stream.
 type Parser struct {
-	buf    []byte
-	queue  []Key
-	altEsc bool
+	buf      []byte
+	queue    []Key
+	altEsc   bool
+	inPaste  bool
+	pasteBuf []byte
 }
 
 // SetAltEsc controls how ESC followed by a printable rune is decoded. When
@@ -101,6 +112,32 @@ func (p *Parser) Feed(data []byte) {
 	}
 	p.buf = append(p.buf, clean...)
 	for len(p.buf) > 0 {
+		if p.inPaste {
+			if idx := bytes.Index(p.buf, []byte(pasteEnd)); idx >= 0 {
+				p.pasteBuf = append(p.pasteBuf, p.buf[:idx]...)
+				p.queue = append(p.queue, Key{Type: KeyPaste, Text: string(p.pasteBuf)})
+				p.pasteBuf = p.pasteBuf[:0]
+				p.inPaste = false
+				p.buf = p.buf[idx+len(pasteEnd):]
+				continue
+			}
+			// Hold back any trailing prefix of the end marker so a split
+			// ESC[201~ is not swallowed into the paste payload.
+			hold := pasteEndPartial(p.buf)
+			p.pasteBuf = append(p.pasteBuf, p.buf[:len(p.buf)-hold]...)
+			p.buf = append(p.buf[:0], p.buf[len(p.buf)-hold:]...)
+			if len(p.pasteBuf) >= maxPaste {
+				p.queue = append(p.queue, Key{Type: KeyPaste, Text: string(p.pasteBuf)})
+				p.pasteBuf = p.pasteBuf[:0]
+				p.inPaste = false
+			}
+			return
+		}
+		if bytes.HasPrefix(p.buf, []byte(pasteStart)) {
+			p.inPaste = true
+			p.buf = p.buf[len(pasteStart):]
+			continue
+		}
 		key, consumed, ok := parseOne(p.buf, p.altEsc)
 		if !ok {
 			break
@@ -132,6 +169,17 @@ func (p *Parser) FlushEscape() {
 		p.buf = p.buf[1:]
 		p.queue = append(p.queue, Key{Type: KeyEsc})
 	}
+}
+
+// pasteEndPartial returns the length of the longest suffix of b that is a
+// proper prefix of pasteEnd, so split end markers can be held until complete.
+func pasteEndPartial(b []byte) int {
+	for n := len(pasteEnd) - 1; n > 0; n-- {
+		if len(b) >= n && bytes.Equal(b[len(b)-n:], []byte(pasteEnd[:n])) {
+			return n
+		}
+	}
+	return 0
 }
 
 func parseOne(b []byte, altEsc bool) (Key, int, bool) {

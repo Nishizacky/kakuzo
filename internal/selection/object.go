@@ -5,7 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"kakuzo/internal/buffer"
+	"kz/internal/buffer"
 )
 
 // TextObject transforms a selection into a surrounding or inner object.

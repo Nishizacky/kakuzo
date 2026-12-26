@@ -699,3 +699,197 @@ func TestRenderAndDiff(t *testing.T) {
 		t.Fatalf("diff emitted unexpected content: %q", buf.String())
 	}
 }
+
+// Split panes draw their own frames in the cell ring outside their content
+// rects. The active pane uses a bold double-line frame and a title so it is
+// distinguishable from its neighbour even at a shared boundary.
+func TestPaneFramesDrawBoundaryAndHighlightActive(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	v := View{
+		Width: 40, Height: 12, Path: "left.txt", Mode: "NORMAL",
+		Panes: []Pane{
+			{
+				Rect: Rect{X: 1, Y: 1, W: 18, H: 8}, Active: false,
+				Frame: true, Title: "1 left.txt",
+				Lines: []string{"left"}, LineOffsets: []int{0}, TotalLines: 1,
+			},
+			{
+				Rect: Rect{X: 21, Y: 1, W: 18, H: 8}, Active: true,
+				Frame: true, Title: "2 right.txt",
+				Lines: []string{"right"}, LineOffsets: []int{0}, TotalLines: 1,
+				Selections: []Range{{Start: 0, End: 0, Main: true}},
+			},
+		},
+	}
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	check := func(y, x int, want rune, st Style) {
+		t.Helper()
+		got := r.prev[y][x]
+		if got.Rune != want || got.Style != st {
+			t.Errorf("cell (%d,%d) = %q/%d, want %q/%d", y, x, got.Rune, got.Style, want, st)
+		}
+	}
+	// Inactive left pane: single faint frame.
+	check(0, 0, '┌', StyleWinFrame)
+	check(4, 0, '│', StyleWinFrame)
+	check(0, 19, '┐', StyleWinFrame)
+	check(4, 19, '│', StyleWinFrame)
+	check(9, 0, '└', StyleWinFrame)
+	check(9, 19, '┘', StyleWinFrame)
+	// Active right pane: double bold frame on the adjacent boundary and edges.
+	check(0, 20, '╔', StyleWinFrameActive)
+	check(4, 20, '║', StyleWinFrameActive)
+	check(0, 39, '╗', StyleWinFrameActive)
+	check(4, 39, '║', StyleWinFrameActive)
+	check(9, 20, '╚', StyleWinFrameActive)
+	check(9, 39, '╝', StyleWinFrameActive)
+	if sgr(StyleWinFrame) == sgr(StyleWinFrameActive) {
+		t.Fatal("active and inactive frame styles are identical")
+	}
+	if !strings.Contains(renderedCells(r, 0, 40), "2 right.txt") {
+		t.Errorf("active frame title missing from top row: %q", renderedCells(r, 0, 40))
+	}
+	if !strings.Contains(renderedCells(r, 1, 40), "left") ||
+		!strings.Contains(renderedCells(r, 1, 40), "right") {
+		t.Errorf("pane content hidden by frames: %q", renderedCells(r, 1, 40))
+	}
+	// Redraw after switching the active pane: highlight must move with it.
+	v.Panes[0].Active, v.Panes[1].Active = true, false
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	check(4, 19, '║', StyleWinFrameActive)
+	check(4, 20, '│', StyleWinFrame)
+	check(0, 0, '╔', StyleWinFrameActive)
+	check(0, 39, '┐', StyleWinFrame)
+}
+
+// Empty cells in a split layout must be real spaces so writeRow emits every
+// column; otherwise blank cells are skipped and the right pane's gutter is
+// pulled left next to the left pane's gutter.
+func TestVerticalSplitPanesKeepColumnPositions(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	v := View{
+		Width: 60, Height: 12, Path: "left.txt", Mode: "NORMAL",
+		Panes: []Pane{
+			{
+				Rect: Rect{X: 1, Y: 1, W: 28, H: 8}, Active: false,
+				Frame: true, Title: "1 left.txt",
+				Lines: []string{"alpha"}, LineOffsets: []int{0}, TotalLines: 1,
+			},
+			{
+				Rect: Rect{X: 31, Y: 1, W: 28, H: 8}, Active: true,
+				Frame: true, Title: "2 right.txt",
+				Lines: []string{"beta"}, LineOffsets: []int{0}, TotalLines: 1,
+				Selections: []Range{{Start: 0, End: 0, Main: true}},
+			},
+		},
+	}
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	gw := gutterWidth(1)
+	row := r.prev[1]
+	check := func(x int, want rune, st Style) {
+		t.Helper()
+		if got := row[x]; got.Rune != want || got.Style != st {
+			t.Errorf("cell %d = %q/%d, want %q/%d", x, got.Rune, got.Style, want, st)
+		}
+	}
+	leftX, rightX := v.Panes[0].Rect.X, v.Panes[1].Rect.X
+	check(leftX-1, '│', StyleWinFrame)          // left pane left frame
+	check(leftX+gw-2, '│', StyleGutter)         // left gutter separator
+	check(leftX+gw, 'a', StyleNormal)           // left text
+	check(leftX+28, '│', StyleWinFrame)         // left pane right frame
+	check(rightX-1, '║', StyleWinFrameActive)   // right pane left frame
+	check(rightX+gw-2, '│', StyleGutter)       // right gutter separator
+	if got := row[rightX+gw]; got.Rune != 'b' {
+		t.Errorf("right text cell %d = %q, want 'b'", rightX+gw, got.Rune)
+	}
+	check(rightX+28, '║', StyleWinFrameActive) // right pane right frame
+	for x := leftX + gw + len("alpha"); x < leftX+28; x++ {
+		if row[x].Rune != ' ' {
+			t.Errorf("left pane gap cell %d = %q, want space", x, row[x].Rune)
+		}
+	}
+	if rightX+gw-2 <= leftX+28 {
+		t.Fatal("right pane gutter is not to the right of the left pane")
+	}
+
+	// The emitted ANSI row must carry all 60 columns, not collapse blanks.
+	out := buf.String()
+	start := strings.Index(out, "\x1b[2;1H")
+	if start < 0 {
+		t.Fatal("row 2 not emitted")
+	}
+	seg := out[start+6:]
+	if end := strings.Index(seg, "\x1b[K"); end >= 0 {
+		seg = seg[:end]
+	}
+	var plain strings.Builder
+	for i := 0; i < len(seg); {
+		if seg[i] == '\x1b' && i+1 < len(seg) && seg[i+1] == '[' {
+			j := i + 2
+			for j < len(seg) && !((seg[j] >= 'A' && seg[j] <= 'Z') || (seg[j] >= 'a' && seg[j] <= 'z')) {
+				j++
+			}
+			if j < len(seg) {
+				j++
+			}
+			i = j
+			continue
+		}
+		plain.WriteByte(seg[i])
+		i++
+	}
+	if got := StringWidth(plain.String()); got != v.Width {
+		t.Errorf("emitted row width = %d, want %d: %q", got, v.Width, plain.String())
+	}
+}
+
+func TestPaneFramesHorizontalSplitAndUnframedPanes(t *testing.T) {
+	var buf strings.Builder
+	r := NewRenderer(&buf)
+	v := View{
+		Width: 30, Height: 12, Path: "top.txt", Mode: "NORMAL",
+		Panes: []Pane{
+			{
+				Rect: Rect{X: 1, Y: 1, W: 28, H: 3}, Active: true,
+				Frame: true, Title: "1 top.txt",
+				Lines: []string{"top"}, LineOffsets: []int{0}, TotalLines: 1,
+			},
+			{
+				Rect: Rect{X: 1, Y: 6, W: 28, H: 3}, Active: false,
+				Frame: true, Title: "2 bottom.txt",
+				Lines: []string{"bottom"}, LineOffsets: []int{0}, TotalLines: 1,
+			},
+		},
+	}
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.prev[4][24]; got.Rune != '═' || got.Style != StyleWinFrameActive {
+		t.Errorf("active bottom edge = %q/%d, want ═/active", got.Rune, got.Style)
+	}
+	if got := r.prev[5][24]; got.Rune != '─' || got.Style != StyleWinFrame {
+		t.Errorf("inactive top edge = %q/%d, want ─/inactive", got.Rune, got.Style)
+	}
+	// Panes without Frame (e.g. IME preview) keep the unframed rendering.
+	buf.Reset()
+	r = NewRenderer(&buf)
+	v.Panes[0].Frame, v.Panes[1].Frame = false, false
+	if err := r.Draw(v); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range r.prev[:10] {
+		for _, c := range row {
+			if c.Style == StyleWinFrame || c.Style == StyleWinFrameActive {
+				t.Fatal("unframed pane drew a window frame")
+			}
+		}
+	}
+}

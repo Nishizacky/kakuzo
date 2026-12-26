@@ -141,3 +141,49 @@ func TestFlushEscape(t *testing.T) {
 		t.Fatalf("got %v, %v", k, ok)
 	}
 }
+
+func TestParserBracketedPaste(t *testing.T) {
+	var p Parser
+	p.Feed([]byte("a\x1b[200~jk\x1bq日本語\nend\x1b[201~b"))
+	want := []Key{
+		{Type: KeyRune, Rune: 'a'},
+		{Type: KeyPaste, Text: "jk\x1bq日本語\nend"},
+		{Type: KeyRune, Rune: 'b'},
+	}
+	got := decodeAllFrom(&p)
+	if len(got) != len(want) {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("key %d: got %#v, want %#v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestParserBracketedPasteSplitAcrossReads(t *testing.T) {
+	var p Parser
+	p.Feed([]byte("x\x1b[20"))
+	p.Feed([]byte("0~hel"))
+	if p.NeedsMore() {
+		t.Fatal("paste payload must not leave a pending escape sequence")
+	}
+	p.Feed([]byte("lo\x1b[20"))
+	if got := decodeAllFrom(&p); len(got) != 1 || got[0] != (Key{Type: KeyRune, Rune: 'x'}) {
+		t.Fatalf("before paste end: got %#v", got)
+	}
+	p.Feed([]byte("1~y"))
+	want := []Key{
+		{Type: KeyPaste, Text: "hello"},
+		{Type: KeyRune, Rune: 'y'},
+	}
+	got := decodeAllFrom(&p)
+	if len(got) != len(want) {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("key %d: got %#v, want %#v", i, got[i], want[i])
+		}
+	}
+}

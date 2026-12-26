@@ -32,8 +32,8 @@ type Config struct {
 	// Whitespace controls the visualisation of tabs, spaces and line breaks.
 	// Its zero value (the default) leaves rendering untouched.
 	Whitespace WhitespaceConfig `json:"whitespace"`
-	// Keys maps a mode ("normal", "insert", "command", "search", "help", or
-	// "*" for all modes) to key-sequence -> action-name bindings.
+	// Keys maps a mode ("normal", "insert", "ime", "command", "search",
+	// "help", or "*" for all modes) to key-sequence -> action-name bindings.
 	Keys map[string]map[string]string `json:"keys"`
 }
 
@@ -50,7 +50,7 @@ const (
 
 // defaultKeyModes are the empty key tables included in the generated config
 // template. They are shared by Default() and DefaultTOML().
-var defaultKeyModes = []string{"normal", "insert"}
+var defaultKeyModes = []string{"normal", "insert", "ime"}
 
 // Default is a Config holding every built-in default value.
 func Default() Config {
@@ -90,17 +90,18 @@ func DefaultTOML() string {
 		c.Whitespace.Tab, c.Whitespace.Space, c.Whitespace.EOL, c.Whitespace.Trailing)
 	b.WriteString("\n# Language server commands by file extension (none by default).\n[servers]\n# \".go\" = [\"gopls\"]\n")
 	b.WriteString("\n# Key bindings by mode (none by default).\n")
-	b.WriteString("# Other modes: visual, command, search, help, match, *\n")
-	examples := map[string][2]string{
-		"normal": {"Q", "quit"},
-		"insert": {"jk", "normal"},
+	b.WriteString("# Other modes: visual, command, search, help, match, view, *\n")
+	examples := map[string][][2]string{
+		"normal": {{"Q", "quit"}, {"<c-g>", "ime"}},
+		"insert": {{"jk", "normal"}},
+		"ime":    {{"<enter>", "ime_insert"}, {"<esc>", "ime_quit"}, {"<c-o>", "ime_insert_quit"}},
 	}
 	for i, mode := range defaultKeyModes {
 		if i > 0 {
 			b.WriteString("\n")
 		}
 		fmt.Fprintf(&b, "[keys.%s]\n", mode)
-		if ex, ok := examples[mode]; ok {
+		for _, ex := range examples[mode] {
 			fmt.Fprintf(&b, "# \"%s\" = \"%s\"\n", ex[0], ex[1])
 		}
 	}

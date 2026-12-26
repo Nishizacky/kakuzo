@@ -3,9 +3,9 @@ package editor
 import (
 	"strconv"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
-	"kakuzo/internal/ui"
+	"kz/internal/buffer"
+	"kz/internal/selection"
+	"kz/internal/ui"
 )
 
 // Window holds the per-view state that is independent of the buffer's text.
@@ -173,22 +173,6 @@ func (e *Editor) closeWindow() {
 	e.setMessage("closed window")
 }
 
-func (e *Editor) closeOtherWindows() {
-	if len(e.wins) <= 1 {
-		return
-	}
-	target := e.activeWin
-	for len(e.wins) > 1 {
-		for _, w := range e.wins {
-			if w != target {
-				e.activeWin = w
-				e.closeWindow()
-				break
-			}
-		}
-	}
-}
-
 func nextLeaf(n *winNode, cur *Window) *Window {
 	items := leaves(n)
 	for i, w := range items {
@@ -202,36 +186,89 @@ func nextLeaf(n *winNode, cur *Window) *Window {
 	return nil
 }
 
+// winDir translates Ctrl-w menu keys (h/j/k/l) to canonical directions
+// ('l', 'r', 'u', 'd') used by relativeLeaf and the Helix view actions.
+func winDir(dir byte) byte {
+	switch dir {
+	case 'h':
+		return 'l'
+	case 'l':
+		return 'r'
+	case 'j':
+		return 'd'
+	case 'k':
+		return 'u'
+	default:
+		return dir
+	}
+}
+
+// relativeLeaf picks the window geometrically closest to cur in direction dir
+// ('l', 'r', 'u', 'd'), or nil when no window lies on that side. Using the same
+// bisection as layoutWindows keeps nested splits consistent with what is drawn.
 func relativeLeaf(n *winNode, cur *Window, dir byte) *Window {
-	if n == nil {
+	if n == nil || cur == nil {
 		return nil
 	}
-	if n.win != nil {
-		if n.win == cur {
+	const unit = 10000
+	rects := map[*Window]ui.Rect{}
+	layoutWindows(n, ui.Rect{W: unit, H: unit}, rects)
+	from, ok := rects[cur]
+	if !ok {
+		return nil
+	}
+	var best *Window
+	bestDist, bestOff := 0, 0
+	for _, w := range leaves(n) {
+		if w == cur {
+			continue
+		}
+		r := rects[w]
+		var dist, off int
+		switch dir {
+		case 'l':
+			if r.X+r.W > from.X {
+				continue
+			}
+			dist = from.X - (r.X + r.W)
+			off = gap(r.Y, r.H, from.Y, from.H)
+		case 'r':
+			if r.X < from.X+from.W {
+				continue
+			}
+			dist = r.X - (from.X + from.W)
+			off = gap(r.Y, r.H, from.Y, from.H)
+		case 'u':
+			if r.Y+r.H > from.Y {
+				continue
+			}
+			dist = from.Y - (r.Y + r.H)
+			off = gap(r.X, r.W, from.X, from.W)
+		case 'd':
+			if r.Y < from.Y+from.H {
+				continue
+			}
+			dist = r.Y - (from.Y + from.H)
+			off = gap(r.X, r.W, from.X, from.W)
+		default:
 			return nil
 		}
-		return n.win
-	}
-	if n.split == 'v' {
-		if dir == 'l' {
-			return relativeLeaf(n.a, cur, dir)
-		}
-		if dir == 'r' {
-			return relativeLeaf(n.b, cur, dir)
+		if best == nil || dist < bestDist || (dist == bestDist && off < bestOff) {
+			best, bestDist, bestOff = w, dist, off
 		}
 	}
-	if n.split == 'h' {
-		if dir == 'k' {
-			return relativeLeaf(n.a, cur, dir)
-		}
-		if dir == 'j' {
-			return relativeLeaf(n.b, cur, dir)
-		}
+	return best
+}
+
+// gap is the distance between two intervals along one axis, 0 when they overlap.
+func gap(aPos, aSize, bPos, bSize int) int {
+	if aPos+bSize <= bPos {
+		return bPos - (aPos + aSize)
 	}
-	if w := relativeLeaf(n.a, cur, dir); w != nil {
-		return w
+	if bPos+bSize <= aPos {
+		return aPos - (bPos + bSize)
 	}
-	return relativeLeaf(n.b, cur, dir)
+	return 0
 }
 
 func (e *Editor) moveWindow(dir byte) {
@@ -318,6 +355,9 @@ func (e *Editor) paneFor(w *Window, r ui.Rect, withSyntax bool) ui.Pane {
 	return p
 }
 
+// layoutWindows assigns each leaf its inner content rect, leaving a one-cell
+// ring around every pane for its window frame. Each split therefore costs two
+// cells between children: one frame edge for each side.
 func layoutWindows(n *winNode, r ui.Rect, out map[*Window]ui.Rect) {
 	if n == nil || r.W <= 0 || r.H <= 0 {
 		return
@@ -327,12 +367,18 @@ func layoutWindows(n *winNode, r ui.Rect, out map[*Window]ui.Rect) {
 		return
 	}
 	if n.split == 'v' {
-		left := r.W / 2
+		left := (r.W - 2) / 2
+		if left < 1 {
+			return
+		}
 		layoutWindows(n.a, ui.Rect{X: r.X, Y: r.Y, W: left, H: r.H}, out)
-		layoutWindows(n.b, ui.Rect{X: r.X + left, Y: r.Y, W: r.W - left, H: r.H}, out)
+		layoutWindows(n.b, ui.Rect{X: r.X + left + 2, Y: r.Y, W: r.W - left - 2, H: r.H}, out)
 		return
 	}
-	top := r.H / 2
+	top := (r.H - 2) / 2
+	if top < 1 {
+		return
+	}
 	layoutWindows(n.a, ui.Rect{X: r.X, Y: r.Y, W: r.W, H: top}, out)
-	layoutWindows(n.b, ui.Rect{X: r.X, Y: r.Y + top, W: r.W, H: r.H - top}, out)
+	layoutWindows(n.b, ui.Rect{X: r.X, Y: r.Y + top + 2, W: r.W, H: r.H - top - 2}, out)
 }

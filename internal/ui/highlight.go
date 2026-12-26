@@ -63,7 +63,9 @@ const (
 	StyleCompletionSel // selected ':' candidate: reverse band, no bold so glyphs keep their advance
 	StyleDiagnostic
 	StyleWhitespace
-	styleLast // sentinel for iterating all styles in tests
+	StyleWinFrame       // inactive split window frame: faint single line
+	StyleWinFrameActive // active split window frame: bold double line
+	styleLast           // sentinel for iterating all styles in tests
 )
 
 // sgr maps a semantic style to standard ANSI SGR attributes and the eight
@@ -163,6 +165,10 @@ func sgr(s Style) string {
 		return "\x1b[4;31m" // underlined red
 	case StyleWhitespace:
 		return "\x1b[2m" // faint, theme foreground
+	case StyleWinFrame:
+		return "\x1b[2m" // faint single-line frame for inactive windows
+	case StyleWinFrameActive:
+		return "\x1b[1;36m" // bold cyan double-line frame for the active window
 	default:
 		return "\x1b[0m"
 	}

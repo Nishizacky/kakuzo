@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/term"
-	"kakuzo/internal/ui"
+	"kz/internal/config"
+	"kz/internal/term"
+	"kz/internal/ui"
 )
 
 func TestWhitespaceConfigWiring(t *testing.T) {

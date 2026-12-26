@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/term"
+	"kz/internal/config"
+	"kz/internal/term"
 )
 
 func TestParseKeySeq(t *testing.T) {
@@ -153,5 +153,36 @@ func TestUnknownActionShowsError(t *testing.T) {
 	}
 	if got := e.View(term.Size{Cols: 40, Rows: 10}).Message; got != "unknown keybinding action: nope" {
 		t.Fatalf("message = %q", got)
+	}
+}
+
+func TestBracketedPasteBypassesBindings(t *testing.T) {
+	cfg := config.Config{Keys: map[string]map[string]string{
+		"insert": {"jk": "normal"},
+	}}
+	e := customEditor(t, "", cfg)
+	press(e, 'i')
+	payload := "jk\x1b日本語\r\nline2"
+	e.HandleKey(term.Key{Type: term.KeyPaste, Text: payload})
+	if e.Mode() != ModeInsert {
+		t.Fatalf("paste triggered a binding: mode = %v", e.Mode())
+	}
+	if want := "jk\x1b日本語\nline2"; e.Buffer().String() != want {
+		t.Fatalf("buffer = %q, want %q", e.Buffer().String(), want)
+	}
+
+	esc(e)
+	press(e, ':')
+	e.HandleKey(term.Key{Type: term.KeyPaste, Text: "help\r"})
+	if e.cmdline != "help" {
+		t.Fatalf("command line = %q, want %q", e.cmdline, "help")
+	}
+
+	e.cmdline = ""
+	esc(e)
+	e.startPicker()
+	e.HandleKey(term.Key{Type: term.KeyPaste, Text: "main.go"})
+	if e.pickerQuery != "main.go" {
+		t.Fatalf("picker query = %q, want %q", e.pickerQuery, "main.go")
 	}
 }

@@ -161,3 +161,9 @@ func termSize(fd uintptr) (Size, error) {
 }
 
 func initConsoleOutput(uintptr) error { return nil }
+
+// NotifyResize returns a channel that never fires on Windows; the editor polls
+// the console size on each event instead.
+func NotifyResize() (<-chan struct{}, func()) {
+	return nil, func() {}
+}

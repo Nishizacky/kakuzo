@@ -94,6 +94,8 @@ type Pane struct {
 	Cursor      CursorStyle
 	Active      bool
 	SyntaxLines []string // complete buffer lines for this pane
+	Frame       bool     // draw a window frame around this pane's rect
+	Title       string   // optional label drawn on the pane's top frame
 }
 
 // Label is a two-character jump tag drawn over a word (Helix `gw`).
@@ -159,9 +161,15 @@ func (r *Renderer) Draw(v View) error {
 	mainPos, mainCursor := mainCursorInfo(v)
 	cp := cursorPos{}
 
+	// Initialise every cell to a real space: writeRow skips zero-width cells,
+	// so leaving blanks as Cell{} would collapse the gap between a pane's text
+	// and its right-hand frame, pulling the next pane's gutter all the way left.
 	rows := make([][]Cell, h)
 	for y := range rows {
 		rows[y] = make([]Cell, w)
+		for x := range rows[y] {
+			rows[y][x] = Cell{Rune: ' ', Width: 1}
+		}
 	}
 	contentH := h - 2
 	gw := gutterWidth(v.TotalLines)
@@ -277,6 +285,9 @@ func (r *Renderer) Draw(v View) error {
 		}
 		putString(rows[y], gw+label.Col, label.Text, StylePopupSel, w)
 	}
+
+	// Split window frames overlay the cells reserved around each pane.
+	drawPaneFrames(rows, v.Panes, w, contentH)
 
 	// Status line.
 	status := make([]Cell, w)
@@ -667,6 +678,9 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespa
 				st = StyleGutterCurrent
 			}
 			putString(row, r.X, alignRight(num, gw-2)+" ", st, right)
+			if gw >= 3 && abs < p.TotalLines {
+				putString(row, r.X+gw-2, "│", StyleGutter, right)
+			}
 			var line string
 			if y < len(p.Lines) {
 				line = p.Lines[y]
@@ -730,6 +744,48 @@ func drawPanes(rows [][]Cell, panes []Pane, w, contentH int, whitespace Whitespa
 			}
 			if whitespace.EOL != "" && abs+1 < p.TotalLines && col < right {
 				putGlyph(row, col, whitespace.EOL, StyleWhitespace, right)
+			}
+		}
+	}
+}
+
+// drawPaneFrames draws one frame around each split pane in the cell ring just
+// outside its content rect. Adjacent panes have adjacent frames (rather than a
+// single shared separator), so the active window's highlighted frame is
+// unambiguous even at a boundary shared by two windows.
+func drawPaneFrames(rows [][]Cell, panes []Pane, w, contentH int) {
+	// Inactive frames first: if two rects ever overlap, the active frame wins.
+	for _, active := range []bool{false, true} {
+		for _, p := range panes {
+			if !p.Frame || p.Active != active {
+				continue
+			}
+			r := p.Rect
+			left, right := r.X-1, r.X+r.W
+			top, bottom := r.Y-1, r.Y+r.H
+			if left < 0 || right >= w || top < 0 || bottom >= contentH || right-left < 1 || bottom-top < 1 {
+				continue
+			}
+			st := StyleWinFrame
+			horiz, vert, tl, tr, bl, br := '─', '│', '┌', '┐', '└', '┘'
+			if active {
+				st = StyleWinFrameActive
+				horiz, vert, tl, tr, bl, br = '═', '║', '╔', '╗', '╚', '╝'
+			}
+			for x := left + 1; x < right; x++ {
+				rows[top][x] = Cell{Rune: horiz, Width: 1, Style: st}
+				rows[bottom][x] = Cell{Rune: horiz, Width: 1, Style: st}
+			}
+			for y := top + 1; y < bottom; y++ {
+				rows[y][left] = Cell{Rune: vert, Width: 1, Style: st}
+				rows[y][right] = Cell{Rune: vert, Width: 1, Style: st}
+			}
+			rows[top][left] = Cell{Rune: tl, Width: 1, Style: st}
+			rows[top][right] = Cell{Rune: tr, Width: 1, Style: st}
+			rows[bottom][left] = Cell{Rune: bl, Width: 1, Style: st}
+			rows[bottom][right] = Cell{Rune: br, Width: 1, Style: st}
+			if p.Title != "" && right-left >= 4 {
+				putString(rows[top], left+1, truncate(" "+p.Title+" ", right-left-2), st, right)
 			}
 		}
 	}

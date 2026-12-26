@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/config"
-	"kakuzo/internal/lsp"
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
-	"kakuzo/internal/ui"
+	"kz/internal/buffer"
+	"kz/internal/config"
+	"kz/internal/lsp"
+	"kz/internal/selection"
+	"kz/internal/term"
+	"kz/internal/ui"
 )
 
 // Mode is the current editor mode.
@@ -31,6 +31,7 @@ const (
 	ModeHelp
 	ModeMatch
 	ModeView
+	ModeIME
 )
 
 func (m Mode) String() string {
@@ -49,6 +50,8 @@ func (m Mode) String() string {
 		return "MATCH"
 	case ModeView:
 		return "VIEW"
+	case ModeIME:
+		return "IME"
 	default:
 		return "NORMAL"
 	}
@@ -59,7 +62,7 @@ func (m Mode) String() string {
 // and underline + reverse in visual (select) mode.
 func cursorStyle(m Mode) ui.CursorStyle {
 	switch m {
-	case ModeInsert:
+	case ModeInsert, ModeIME:
 		return ui.CursorBar
 	case ModeVisual:
 		return ui.CursorSelect
@@ -127,7 +130,6 @@ type Editor struct {
 	activeWin  *Window
 	root       *winNode
 	winPending bool
-	winChord   string
 	buffers    []*buffer.Buffer
 	bufferIdx  int
 
@@ -139,6 +141,14 @@ type Editor struct {
 	pickerKind   string
 	pickerItems  []pickerItem
 	pickerSel    int
+
+	// Built-in Japanese input mode (IME panel).
+	imeActive     bool
+	imePrevMode   Mode
+	imeInput      string              // romaji/preedit typed in IME mode
+	imeCandidates []string            // conversion candidates
+	imeCandSel    int                 // selected candidate index
+	imeDict       map[string][]string // kana -> candidates (built-in + SKK-JISYO)
 
 	// LSP integration (initialized by Run when a server is available).
 	lspMu             sync.Mutex
@@ -256,6 +266,9 @@ func (e *Editor) setMode(m Mode) {
 	if m == ModeInsert {
 		e.typedBuf = ""
 		e.completions = nil
+	}
+	if e.mode == ModeIME && m != ModeIME {
+		e.imeDeactivate()
 	}
 }
 
@@ -468,15 +481,32 @@ func (e *Editor) View(size term.Size) ui.View {
 	if e.mode == ModeView {
 		v.Message = "VIEW: z/c center t top b bottom m middle j/k scroll PgUp/PgDn page Esc exit"
 	}
+	if e.imeActive {
+		e.applyIMEView(&v, size)
+		return v
+	}
 	if len(e.wins) > 1 {
+		// Reserve a one-cell ring around the split area for pane frames on
+		// terminals large enough to show them; fall back to the unframed layout
+		// when there is no room for both the frames and pane content.
+		framed := size.Cols >= 12 && contentH >= 8
+		root := ui.Rect{X: 0, Y: 0, W: size.Cols, H: contentH}
+		if framed {
+			root = ui.Rect{X: 1, Y: 1, W: size.Cols - 2, H: contentH - 2}
+		}
 		rects := map[*Window]ui.Rect{}
-		layoutWindows(e.root, ui.Rect{X: 0, Y: 0, W: size.Cols, H: contentH}, rects)
-		for _, win := range e.wins {
+		layoutWindows(e.root, root, rects)
+		for i, win := range e.wins {
 			r := rects[win]
 			if r.W <= 0 || r.H <= 0 {
 				continue
 			}
-			v.Panes = append(v.Panes, e.paneFor(win, r, e.cfg.Highlight))
+			p := e.paneFor(win, r, e.cfg.Highlight)
+			if framed {
+				p.Frame = true
+				p.Title = strconv.Itoa(i+1) + " " + p.Path
+			}
+			v.Panes = append(v.Panes, p)
 		}
 		v.Path += " [" + strconv.Itoa(e.indexOfWindow(e.activeWin)+1) + "/" + strconv.Itoa(len(e.wins)) + "]"
 	}
@@ -526,6 +556,8 @@ func (e *Editor) Run(t *term.Terminal) error {
 
 	r := ui.NewRenderer(t)
 	defer r.Close()
+	resizeCh, stopResize := term.NotifyResize()
+	defer stopResize()
 	keyCh := make(chan term.Key, 32)
 	errCh := make(chan error, 1)
 	go func() {
@@ -547,6 +579,8 @@ func (e *Editor) Run(t *term.Terminal) error {
 			return err
 		}
 		select {
+		case <-resizeCh:
+			// Loop top re-reads the size and renders immediately.
 		case k := <-keyCh:
 			e.HandleKey(k)
 		case err := <-errCh:

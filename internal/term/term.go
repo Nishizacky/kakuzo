@@ -58,9 +58,18 @@ func (t *Terminal) Close() error {
 	return t.disableRaw()
 }
 
-// Size returns the current terminal size.
+// FallbackSize is used when the terminal does not report its dimensions
+// (e.g. a serial console or a PTY created without winsize).
+var FallbackSize = Size{Cols: 80, Rows: 24}
+
+// Size returns the current terminal size, falling back to FallbackSize when
+// the terminal cannot report one.
 func (t *Terminal) Size() (Size, error) {
-	return termSize(t.out.Fd())
+	sz, err := termSize(t.out.Fd())
+	if err != nil || !sz.Valid() {
+		return FallbackSize, nil
+	}
+	return sz, nil
 }
 
 // startReader launches the single goroutine that reads raw input. Reads are
@@ -157,14 +166,15 @@ func (t *Terminal) WriteString(s string) error {
 	return err
 }
 
-// EnterAltScreen switches to the alternate screen buffer and hides the cursor.
+// EnterAltScreen switches to the alternate screen buffer, hides the cursor,
+// and enables bracketed paste so pasted text cannot trigger key bindings.
 func (t *Terminal) EnterAltScreen() error {
-	return t.WriteString("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
+	return t.WriteString("\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[2J\x1b[H")
 }
 
 // LeaveAltScreen restores the main screen and shows the cursor.
 func (t *Terminal) LeaveAltScreen() error {
-	return t.WriteString("\x1b[0m\x1b[?25h\x1b[?1049l")
+	return t.WriteString("\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1049l")
 }
 
 func (s Size) Valid() bool { return s.Cols > 0 && s.Rows > 0 }

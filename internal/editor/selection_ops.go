@@ -7,8 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
+	"kz/internal/buffer"
+	"kz/internal/selection"
 )
 
 // ---------- T11: regex selection / replacement ----------

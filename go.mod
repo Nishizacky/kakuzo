@@ -1,4 +1,4 @@
-module kakuzo
+module kz
 
 go 1.27
 

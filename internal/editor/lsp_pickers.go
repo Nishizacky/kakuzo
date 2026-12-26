@@ -9,8 +9,8 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"kakuzo/internal/lsp"
-	"kakuzo/internal/selection"
+	"kz/internal/lsp"
+	"kz/internal/selection"
 )
 
 func samePath(a, b string) bool {

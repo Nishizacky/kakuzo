@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
+	"kz/internal/buffer"
+	"kz/internal/selection"
 )
 
 func (e *Editor) nonEmptySelections() []selection.Selection {
@@ -588,7 +588,12 @@ var commandNames = []string{
 }
 
 func (e *Editor) executeCommand(line string) {
+	if e.imeActive && strings.TrimSpace(line) == "ime" {
+		e.imeQuit()
+		return
+	}
 	e.mode = ModeNormal
+	e.imeDeactivate()
 	e.cmdCandidates = nil
 	e.cmdCandSel = 0
 	line = strings.TrimSpace(line)

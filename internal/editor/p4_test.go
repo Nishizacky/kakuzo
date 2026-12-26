@@ -3,7 +3,7 @@ package editor
 import (
 	"testing"
 
-	"kakuzo/internal/term"
+	"kz/internal/term"
 )
 
 func TestCommentToggle(t *testing.T) {

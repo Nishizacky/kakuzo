@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/term"
+	"kz/internal/config"
+	"kz/internal/term"
 )
 
 // keyBinding is a configured key sequence and the named action it invokes.
@@ -31,13 +31,15 @@ func modeName(m Mode) string {
 		return "match"
 	case ModeView:
 		return "view"
+	case ModeIME:
+		return "ime"
 	default:
 		return "normal"
 	}
 }
 
 func allModes() []Mode {
-	return []Mode{ModeNormal, ModeVisual, ModeInsert, ModeCommand, ModeSearch, ModeHelp, ModeMatch, ModeView}
+	return []Mode{ModeNormal, ModeVisual, ModeInsert, ModeCommand, ModeSearch, ModeHelp, ModeMatch, ModeView, ModeIME}
 }
 
 // compileBindings turns config key strings into decoded key sequences per mode.

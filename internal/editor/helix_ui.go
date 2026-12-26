@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
+	"kz/internal/buffer"
+	"kz/internal/selection"
 )
 
 // ---------- Space mode ----------

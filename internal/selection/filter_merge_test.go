@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"testing"
 
-	"kakuzo/internal/buffer"
+	"kz/internal/buffer"
 )
 
 func TestSelectionFilterAndMerge(t *testing.T) {

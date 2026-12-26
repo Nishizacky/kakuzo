@@ -3,8 +3,8 @@ package editor
 import (
 	"testing"
 
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
+	"kz/internal/selection"
+	"kz/internal/term"
 )
 
 func TestCommandPaletteRunsStaticCommands(t *testing.T) {
@@ -38,9 +38,14 @@ func TestScrollPageSplitRotateAndRegisters(t *testing.T) {
 	if len(e.wins) != 2 {
 		t.Fatalf("vsplit windows = %d, want 2", len(e.wins))
 	}
+	before := e.activeWin
 	e.runAction("rotate_view")
-	if e.activeWin != e.activeWin {
-		t.Fatal("unreachable")
+	if e.activeWin == before || e.activeWin != e.wins[0] {
+		t.Fatalf("rotate_view did not switch to the other window")
+	}
+	e.runAction("rotate_view")
+	if e.activeWin != before {
+		t.Fatal("rotate_view did not cycle back to the first window")
 	}
 	e.runAction("transpose_view")
 	parent, _ := findParent(e.root, e.activeWin)

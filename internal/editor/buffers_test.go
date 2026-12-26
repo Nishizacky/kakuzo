@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"kakuzo/internal/selection"
+	"kz/internal/selection"
 )
 
 func TestBufferNextPreviousAndPicker(t *testing.T) {

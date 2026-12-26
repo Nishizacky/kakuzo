@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"sort"
 
-	"kakuzo/internal/term"
-	"kakuzo/internal/ui"
+	"kz/internal/term"
+	"kz/internal/ui"
 )
 
 var helpLinesBase = []string{
@@ -60,7 +60,7 @@ var helpLinesBase = []string{
 	"    Ctrl+c             comment / uncomment lines",
 	"",
 	"  WINDOWS / SHELL",
-	"    Ctrl-w             menu: nv ns s v h j k l w q o HJKL t",
+	"    Ctrl-w             menu: s v h j k l w q HJKL t",
 	"    :vs / :hs          open file in vertical / horizontal split",
 	"    Space f            fuzzy file picker (Ctrl-v / Ctrl-s to split)",
 	"    :sh <cmd>          show command output in a popup",

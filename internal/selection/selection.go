@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"sort"
 
-	"kakuzo/internal/buffer"
+	"kz/internal/buffer"
 )
 
 // Selection has an Anchor and a Head (byte offsets). Head is the cursor.

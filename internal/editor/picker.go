@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strings"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
+	"kz/internal/buffer"
+	"kz/internal/selection"
+	"kz/internal/term"
 )
 
 // pickerItem is one entry in a fuzzy picker. Either action or path is executed

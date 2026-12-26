@@ -3,8 +3,8 @@ package editor
 import (
 	"unicode"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
+	"kz/internal/buffer"
+	"kz/internal/selection"
 )
 
 // ---------- T26: Ctrl-c — comment / uncomment ----------

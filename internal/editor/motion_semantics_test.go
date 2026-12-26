@@ -3,8 +3,8 @@ package editor
 import (
 	"testing"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/term"
+	"kz/internal/config"
+	"kz/internal/term"
 )
 
 // selectNonEmpty leaves a non-empty selection behind in normal mode by using

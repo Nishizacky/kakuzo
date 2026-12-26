@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"kakuzo/internal/lsp"
-	"kakuzo/internal/selection"
+	"kz/internal/lsp"
+	"kz/internal/selection"
 )
 
 type mockLSP struct {

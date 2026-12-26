@@ -18,3 +18,6 @@ func termSize(uintptr) (Size, error) {
 }
 func isTimeout(err error) bool        { return errors.Is(err, os.ErrDeadlineExceeded) }
 func initConsoleOutput(uintptr) error { return nil }
+func NotifyResize() (<-chan struct{}, func()) {
+	return nil, func() {}
+}

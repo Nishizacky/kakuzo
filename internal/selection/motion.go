@@ -1,6 +1,6 @@
 package selection
 
-import "kakuzo/internal/buffer"
+import "kz/internal/buffer"
 
 // Motion transforms one selection, typically by moving its Head.
 type Motion func(*buffer.Buffer, Selection) Selection

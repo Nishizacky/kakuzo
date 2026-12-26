@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"kakuzo/internal/buffer"
-	"kakuzo/internal/selection"
+	"kz/internal/buffer"
+	"kz/internal/selection"
 )
 
 // ensureBuffer adds b to the open-buffer list (unless already present) and

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
+	"kz/internal/selection"
+	"kz/internal/term"
 )
 
 func TestRegexSelectAndReplace(t *testing.T) {

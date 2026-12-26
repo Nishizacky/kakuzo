@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"kakuzo/internal/config"
-	"kakuzo/internal/selection"
-	"kakuzo/internal/term"
+	"kz/internal/config"
+	"kz/internal/selection"
+	"kz/internal/term"
 )
 
 func TestHelixActionNamesInBindings(t *testing.T) {
